@@ -6,11 +6,21 @@ defmodule Raxol.Core.UserPreferences do
 
   Uses `Raxol.Core.Utils.Debounce` for debounced save operations, avoiding
   redundant disk writes when multiple preference changes occur in quick succession.
+
+  ## Change events
+
+  Every value that `set/3` or `set_preferences/2` actually changes is
+  dispatched through `Raxol.Core.Events.EventManager` as
+  `:preference_changed` with `%{key: path, value: value, source: pid}`, where
+  `path` is the full key path and `source` is this process. Setting a value to
+  what it already is dispatches nothing, so a listener that writes back the
+  value it was told about cannot start a loop.
   """
 
   alias Raxol.Core.Runtime.Log
   use Raxol.Core.Behaviours.BaseManager
 
+  alias Raxol.Core.Events.EventManager
   alias Raxol.Core.Preferences.Persistence
   alias Raxol.Core.Utils.Debounce
 
@@ -101,6 +111,10 @@ defmodule Raxol.Core.UserPreferences do
       caller_pid,
       {:preferences_applied, Process.info(self(), :registered_name) |> elem(1) || self()}
     )
+
+    state.preferences
+    |> changed_leaves(new_preferences, [])
+    |> Enum.each(fn {path, value} -> dispatch_change(path, value) end)
 
     {:reply, :ok, schedule_save(new_state)}
   end
@@ -265,6 +279,7 @@ defmodule Raxol.Core.UserPreferences do
     Raxol.Core.Runtime.Log.debug("Preference updated: #{inspect(path)} = #{inspect(value)}")
 
     new_state = %{state | preferences: new_preferences}
+    dispatch_change(path, value)
 
     {caller_pid, _} = from
 
@@ -288,6 +303,24 @@ defmodule Raxol.Core.UserPreferences do
       caller_pid,
       {:preferences_applied, Process.info(self(), :registered_name) |> elem(1) || self()}
     )
+  end
+
+  # Leaves of `new` whose value differs from `old`, with their full paths.
+  defp changed_leaves(old, new, path) when is_map(new) do
+    Enum.flat_map(new, fn {key, value} ->
+      old_value = if is_map(old), do: Map.get(old, key), else: nil
+      changed_leaves(old_value, value, path ++ [key])
+    end)
+  end
+
+  defp changed_leaves(old, new, path), do: if(old == new, do: [], else: [{path, new}])
+
+  defp dispatch_change(path, value) do
+    if Process.whereis(EventManager) do
+      EventManager.dispatch(:preference_changed, %{key: path, value: value, source: self()})
+    end
+
+    :ok
   end
 
   defp merge_values(true, val1, val2), do: deep_merge(val1, val2)
