@@ -106,13 +106,15 @@ defmodule Raxol.MCP.Server do
   ## Error results
 
   A tool callback's `{:error, reason}` is answered as a tool result with
-  `isError: true` and the text `"Error: " <> inspect(reason)`. A struct reason
-  that implements `Raxol.MCP.ErrorText` supplies the exact text instead, with
-  no prefix, so a tool can answer pure JSON. The reason the registry's
-  `:fault?` classifier sees is the same struct. Only structs are asked, so the
-  reasons the server and registry answer themselves keep their fixed text, and
-  an implementation that raises or returns anything but a UTF-8 binary falls
-  back to the default.
+  `isError: true`. A struct reason's text is `Raxol.MCP.ErrorText.text/1`:
+  `"Error: " <> inspect(reason)` by default, or the exact text a struct's own
+  implementation supplies, with no prefix, so a tool can answer pure JSON. The
+  registry's `:fault?` classifier sees the same struct. Only structs are
+  asked: every other reason, including those the server and registry answer
+  themselves, renders as `"Error: " <> inspect(reason)`. An implementation
+  that raises, exits, throws, or returns anything but a UTF-8 binary is logged
+  and answered `Error: {:error_text_failed, Module}`; no field of the struct
+  reaches the client.
 
   ## Unknown tools
 
@@ -1686,39 +1688,30 @@ defmodule Raxol.MCP.Server do
 
   # Only a struct is asked, so the reasons this server and the registry answer
   # themselves -- `{:callback_raised, module}` among them -- keep their fixed
-  # text whatever implements the protocol (see `Raxol.MCP.ErrorText`).
-  #
-  # `apply/3`, not `ErrorText.impl_for(reason)`: this package implements the
-  # protocol for nothing, so the type checker proves the direct call always
-  # `nil` and rejects the branch that uses an implementation, which only an
-  # application's own code provides.
+  # text whatever implements the protocol (see `Raxol.MCP.ErrorText`). The
+  # `Any` default cannot fail these checks, so a failure is always a struct's
+  # own implementation, and it is answered with its module only: the fields
+  # `text/1` leaves out are the ones it may have failed on.
   defp error_text(reason) when is_struct(reason) do
-    # credo:disable-for-next-line Credo.Check.Refactor.Apply
-    if impl = apply(ErrorText, :impl_for, [reason]),
-      do: supplied_error_text(impl, reason),
-      else: default_error_text(reason)
+    case ErrorText.text(reason) do
+      text when is_binary(text) ->
+        if String.valid?(text),
+          do: text,
+          else: failed_error_text(reason, "returned a binary that is not UTF-8")
+
+      other ->
+        failed_error_text(reason, "returned a non-binary: #{inspect(other)}")
+    end
+  catch
+    kind, value ->
+      failed_error_text(reason, Exception.format(kind, value, __STACKTRACE__))
   end
 
   defp error_text(reason), do: default_error_text(reason)
 
-  defp supplied_error_text(impl, reason) do
-    case impl.text(reason) do
-      text when is_binary(text) ->
-        if String.valid?(text),
-          do: text,
-          else: rejected_error_text(reason, "returned a binary that is not UTF-8")
-
-      other ->
-        rejected_error_text(reason, "returned a non-binary: #{inspect(other)}")
-    end
-  catch
-    kind, value ->
-      rejected_error_text(reason, Exception.format(kind, value, __STACKTRACE__))
-  end
-
-  defp rejected_error_text(reason, why) do
-    Logger.error("[MCP.Server] ErrorText for #{inspect(reason.__struct__)} #{why}")
-    default_error_text(reason)
+  defp failed_error_text(%module{}, why) do
+    Logger.error("[MCP.Server] ErrorText for #{inspect(module)} #{why}")
+    default_error_text({:error_text_failed, module})
   end
 
   defp default_error_text(reason), do: "Error: " <> inspect(reason)

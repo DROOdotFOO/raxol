@@ -40,6 +40,28 @@ defmodule Raxol.MCP.TestSupport.ErrorTextReasons do
     end
   end
 
+  defmodule Throwing do
+    @moduledoc "An implementation that throws."
+    defstruct [:code]
+
+    defimpl Raxol.MCP.ErrorText do
+      def text(_reason), do: throw(:secret_upstream_throw)
+    end
+  end
+
+  defmodule WithUpstream do
+    @moduledoc """
+    Keeps the raw upstream answer for the classifier and renders only `code`
+    and `detail`, so `Jason.encode!/1` raises on a `detail` that is not UTF-8.
+    """
+    defstruct [:code, :detail, :upstream]
+
+    defimpl Raxol.MCP.ErrorText do
+      def text(%{code: code, detail: detail}),
+        do: Jason.encode!(%{"code" => code, "detail" => detail})
+    end
+  end
+
   defmodule NonBinary do
     @moduledoc "An implementation that returns a map, not a binary."
     defstruct [:code]

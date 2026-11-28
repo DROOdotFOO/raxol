@@ -12,7 +12,9 @@ defmodule Raxol.MCP.ErrorTextTest do
     Plain,
     Raising,
     Supplied,
-    SuppliedException
+    SuppliedException,
+    Throwing,
+    WithUpstream
   }
 
   setup do
@@ -122,42 +124,79 @@ defmodule Raxol.MCP.ErrorTextTest do
     end
   end
 
-  describe "a supplier that fails falls back to Error: plus inspect" do
+  describe "a supplier that fails answers a fixed text naming only its module" do
     test "when it raises, and its message is not rendered", %{server: s, registry: r} do
-      reason = %Raising{code: "x"}
-      register(r, fn _args -> {:error, reason} end)
+      register(r, fn _args -> {:error, %Raising{code: "x"}} end)
 
-      log = capture_log(fn -> assert call(s) == "Error: " <> inspect(reason) end)
+      log = capture_log(fn -> assert call(s) == failed_text(Raising) end)
 
       assert log =~ "ErrorText for #{inspect(Raising)}"
       assert log =~ "secret upstream bytes"
     end
 
     test "when it exits", %{server: s, registry: r} do
-      reason = %Exiting{code: "x"}
-      register(r, fn _args -> {:error, reason} end)
+      register(r, fn _args -> {:error, %Exiting{code: "x"}} end)
 
-      log = capture_log(fn -> assert call(s) == "Error: " <> inspect(reason) end)
+      log = capture_log(fn -> assert call(s) == failed_text(Exiting) end)
 
       assert log =~ "ErrorText for #{inspect(Exiting)}"
+      assert log =~ "secret_upstream_exit"
+    end
+
+    test "when it throws", %{server: s, registry: r} do
+      register(r, fn _args -> {:error, %Throwing{code: "x"}} end)
+
+      log = capture_log(fn -> assert call(s) == failed_text(Throwing) end)
+
+      assert log =~ "ErrorText for #{inspect(Throwing)}"
+      assert log =~ "secret_upstream_throw"
     end
 
     test "when it returns a non-binary", %{server: s, registry: r} do
-      reason = %NonBinary{code: "x"}
-      register(r, fn _args -> {:error, reason} end)
+      register(r, fn _args -> {:error, %NonBinary{code: "x"}} end)
 
-      log = capture_log(fn -> assert call(s) == "Error: " <> inspect(reason) end)
+      log = capture_log(fn -> assert call(s) == failed_text(NonBinary) end)
 
       assert log =~ "returned a non-binary"
     end
 
     test "when it returns a binary that is not UTF-8", %{server: s, registry: r} do
-      reason = %InvalidUtf8{code: "x"}
-      register(r, fn _args -> {:error, reason} end)
+      register(r, fn _args -> {:error, %InvalidUtf8{code: "x"}} end)
 
-      log = capture_log(fn -> assert call(s) == "Error: " <> inspect(reason) end)
+      log = capture_log(fn -> assert call(s) == failed_text(InvalidUtf8) end)
 
       assert log =~ "not UTF-8"
+    end
+
+    test "and no field the text leaves out reaches the client", %{server: s, registry: r} do
+      upstream = "body: api_key=SECRET-123"
+
+      register(r, fn args ->
+        {:error,
+         %WithUpstream{code: "upstream_refused", detail: args["detail"], upstream: upstream}}
+      end)
+
+      ordinary = %{
+        id: 1,
+        method: "tools/call",
+        params: %{"name" => "failing", "arguments" => %{"detail" => "rate limited"}}
+      }
+
+      assert {:reply, %{result: %{isError: true, content: [%{text: text}]}}} =
+               Server.handle_message(s, ordinary)
+
+      assert text == ~s({"code":"upstream_refused","detail":"rate limited"})
+
+      odd = put_in(ordinary, [:params, "arguments", "detail"], <<255, 254>>)
+
+      capture_log(fn ->
+        assert {:reply, %{result: %{isError: true, content: [%{text: text}]}}} =
+                 Server.handle_message(s, odd)
+
+        assert text == failed_text(WithUpstream)
+        refute text =~ "SECRET"
+        refute text =~ "upstream_refused"
+      end)
     end
 
     test "and the server keeps serving", %{server: s, registry: r} do
@@ -181,6 +220,8 @@ defmodule Raxol.MCP.ErrorTextTest do
       refute text =~ "secret"
     end
   end
+
+  defp failed_text(module), do: "Error: " <> inspect({:error_text_failed, module})
 
   defp capture_log_text(fun) do
     parent = self()
