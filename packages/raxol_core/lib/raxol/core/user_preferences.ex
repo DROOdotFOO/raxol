@@ -311,14 +311,18 @@ defmodule Raxol.Core.UserPreferences do
   end
 
   # Leaves of `new` whose value differs from `old`, with their full paths.
-  defp changed_leaves(old, new, path) when is_map(new) do
+  # The path is built reversed and turned around once per leaf.
+  defp changed_leaves(old, new, path), do: changed_leaves_rev(old, new, Enum.reverse(path))
+
+  defp changed_leaves_rev(old, new, rev_path) when is_map(new) do
     Enum.flat_map(new, fn {key, value} ->
       old_value = if is_map(old), do: Map.get(old, key), else: nil
-      changed_leaves(old_value, value, path ++ [key])
+      changed_leaves_rev(old_value, value, [key | rev_path])
     end)
   end
 
-  defp changed_leaves(old, new, path), do: if(old == new, do: [], else: [{path, new}])
+  defp changed_leaves_rev(old, new, rev_path),
+    do: if(old == new, do: [], else: [{Enum.reverse(rev_path), new}])
 
   defp dispatch_change(path, value) do
     if Process.whereis(EventManager) do
