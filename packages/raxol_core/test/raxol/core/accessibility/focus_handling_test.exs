@@ -8,7 +8,6 @@ defmodule Raxol.Core.Accessibility.FocusHandlingTest do
 
   alias Raxol.Core.Accessibility, as: Accessibility
   alias Raxol.Core.AccessibilityTestHelper, as: Helper
-  alias Raxol.Core.UserPreferences
 
   # Timeout for async event processing in CI environments
   @async_timeout 500
@@ -177,16 +176,33 @@ defmodule Raxol.Core.Accessibility.FocusHandlingTest do
          %{
            pref_pid: pref_pid
          } do
-      UserPreferences.set(Helper.pref_key(:screen_reader), false, pref_pid)
-
       Accessibility.register_element_metadata("button_no_speak", %{
         label: "Important Button"
       })
 
       Accessibility.clear_announcements()
 
-      Raxol.Core.Events.EventManager.dispatch({:focus_change, nil, "button_no_speak"})
+      # The focus change is cast to the AccessibilityServer from this process,
+      # so the call that reads the queue is ordered after it. Dispatching
+      # through EventManager instead adds a hop from another process, and an
+      # assertion made right after it races the handler.
+      focus_button = fn ->
+        Accessibility.handle_focus_change_event({:focus_change, nil, "button_no_speak"})
+      end
 
+      # The same focus change announces while the screen reader is on, so the
+      # nil below is the screen reader's doing.
+      focus_button.()
+      assert Accessibility.get_next_announcement(pref_pid) == "Important Button"
+
+      # The server holds the accessibility preferences and syncs them out to
+      # UserPreferences; setting UserPreferences directly does not reach it.
+      # The server outlives this test, and the next setup's `enable/2` keeps
+      # the preferences it finds, so the screen reader is turned back on.
+      on_exit(fn -> Accessibility.set_screen_reader(true) end)
+      Accessibility.set_screen_reader(false)
+
+      focus_button.()
       assert Accessibility.get_next_announcement(pref_pid) == nil
     end
   end
