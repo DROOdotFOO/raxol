@@ -34,11 +34,20 @@ defmodule Raxol.Terminal.Metrics.MetricsServer do
       # Export for monitoring
       MetricsServer.export(:prometheus)
       MetricsServer.export(:json)
+
+  ## ETS tables
+
+  - `:raxol_terminal_metrics` - counters and gauges (`:set`)
+  - `:raxol_terminal_histograms` - histogram samples (`:bag`)
+  - `:raxol_terminal_metric_errors` - recorded errors (`:ordered_set`)
   """
 
-  @metrics_table :raxol_metrics
-  @histograms_table :raxol_histograms
-  @errors_table :raxol_metric_errors
+  # Named after this package: `Raxol.Core.Metrics.MetricsCollector` owns
+  # `:raxol_metrics`, an `:ordered_set` with records of its own, and a node
+  # that runs both must not hand one module's table to the other.
+  @metrics_table :raxol_terminal_metrics
+  @histograms_table :raxol_terminal_histograms
+  @errors_table :raxol_terminal_metric_errors
 
   @type metric_name :: atom()
   @type labels :: map()
