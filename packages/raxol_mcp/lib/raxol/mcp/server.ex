@@ -103,6 +103,17 @@ defmodule Raxol.MCP.Server do
   name (`agent.reset`), or one whose tool map carries a `:derived` key, is
   still checked. The `tools/call` refusal covers both.
 
+  ## Error results
+
+  A tool callback's `{:error, reason}` is answered as a tool result with
+  `isError: true` and the text `"Error: " <> inspect(reason)`. A struct reason
+  that implements `Raxol.MCP.ErrorText` supplies the exact text instead, with
+  no prefix, so a tool can answer pure JSON. The reason the registry's
+  `:fault?` classifier sees is the same struct. Only structs are asked, so the
+  reasons the server and registry answer themselves keep their fixed text, and
+  an implementation that raises or returns anything but a UTF-8 binary falls
+  back to the default.
+
   ## Unknown tools
 
   A `tools/call` naming no registered tool answers JSON-RPC `-32601`, unless
@@ -165,6 +176,7 @@ defmodule Raxol.MCP.Server do
 
   alias Raxol.MCP.Authorizer
   alias Raxol.MCP.Deployment
+  alias Raxol.MCP.ErrorText
   alias Raxol.MCP.Protocol
   alias Raxol.MCP.Registry
   alias Raxol.MCP.ResourceRouter
@@ -1667,10 +1679,49 @@ defmodule Raxol.MCP.Server do
         Protocol.response(id, %{content: content, isError: true})
 
       {:error, reason} ->
-        content = [%{type: "text", text: "Error: #{inspect(reason)}"}]
+        content = [%{type: "text", text: error_text(reason)}]
         Protocol.response(id, %{content: content, isError: true})
     end
   end
+
+  # Only a struct is asked, so the reasons this server and the registry answer
+  # themselves -- `{:callback_raised, module}` among them -- keep their fixed
+  # text whatever implements the protocol (see `Raxol.MCP.ErrorText`).
+  #
+  # `apply/3`, not `ErrorText.impl_for(reason)`: this package implements the
+  # protocol for nothing, so the type checker proves the direct call always
+  # `nil` and rejects the branch that uses an implementation, which only an
+  # application's own code provides.
+  defp error_text(reason) when is_struct(reason) do
+    # credo:disable-for-next-line Credo.Check.Refactor.Apply
+    if impl = apply(ErrorText, :impl_for, [reason]),
+      do: supplied_error_text(impl, reason),
+      else: default_error_text(reason)
+  end
+
+  defp error_text(reason), do: default_error_text(reason)
+
+  defp supplied_error_text(impl, reason) do
+    case impl.text(reason) do
+      text when is_binary(text) ->
+        if String.valid?(text),
+          do: text,
+          else: rejected_error_text(reason, "returned a binary that is not UTF-8")
+
+      other ->
+        rejected_error_text(reason, "returned a non-binary: #{inspect(other)}")
+    end
+  catch
+    kind, value ->
+      rejected_error_text(reason, Exception.format(kind, value, __STACKTRACE__))
+  end
+
+  defp rejected_error_text(reason, why) do
+    Logger.error("[MCP.Server] ErrorText for #{inspect(reason.__struct__)} #{why}")
+    default_error_text(reason)
+  end
+
+  defp default_error_text(reason), do: "Error: " <> inspect(reason)
 
   defp session_not_running_text(session) do
     if Raxol.MCP.TreeWalker.id?(session),
