@@ -100,6 +100,139 @@ defmodule Raxol.MCP.Transport.SSETest do
     end
   end
 
+  # A Plug adapter whose body read fails with the reason it was built with;
+  # everything else is Plug's own test adapter.
+  defmodule FailingBodyAdapter do
+    @behaviour Plug.Conn.Adapter
+    alias Plug.Adapters.Test.Conn, as: TestConn
+
+    @impl true
+    def read_req_body({_test_state, reason}, _opts), do: {:error, reason}
+
+    @impl true
+    def send_resp({state, reason}, status, headers, body) do
+      {:ok, sent, state} = TestConn.send_resp(state, status, headers, body)
+      {:ok, sent, {state, reason}}
+    end
+
+    @impl true
+    def send_file({state, r}, s, h, p, o, l),
+      do: wrap(TestConn.send_file(state, s, h, p, o, l), r)
+
+    @impl true
+    def send_chunked({state, r}, s, h), do: wrap(TestConn.send_chunked(state, s, h), r)
+    @impl true
+    def chunk({state, r}, body), do: wrap(TestConn.chunk(state, body), r)
+    @impl true
+    def inform({state, _r}, status, headers), do: TestConn.inform(state, status, headers)
+    @impl true
+    def upgrade({state, r}, p, o), do: wrap(TestConn.upgrade(state, p, o), r)
+    @impl true
+    def push({state, _r}, path, headers), do: TestConn.push(state, path, headers)
+    @impl true
+    def get_peer_data({state, _r}), do: TestConn.get_peer_data(state)
+    @impl true
+    def get_sock_data({state, _r}), do: TestConn.get_sock_data(state)
+    @impl true
+    def get_ssl_data({state, _r}), do: TestConn.get_ssl_data(state)
+    @impl true
+    def get_http_protocol({state, _r}), do: TestConn.get_http_protocol(state)
+
+    defp wrap({:ok, body, state}, r), do: {:ok, body, {state, r}}
+    defp wrap({:ok, state}, r), do: {:ok, {state, r}}
+    defp wrap(other, _r), do: other
+
+    def conn(body, reason) do
+      conn = Plug.Test.conn(:post, "/mcp", body)
+      {TestConn, state} = conn.adapter
+      %{conn | adapter: {__MODULE__, {state, reason}}}
+    end
+  end
+
+  describe "request bodies" do
+    @describetag :capture_log
+
+    # A ping padded with whitespace to exactly `size` bytes.
+    defp ping_of_size(size) do
+      json = Jason.encode!(Protocol.request(7, "ping"))
+      json <> String.duplicate(" ", size - byte_size(json))
+    end
+
+    defp post_raw(server, body, opts \\ []) do
+      :post
+      |> conn("/mcp", body)
+      |> put_req_header("content-type", "application/json")
+      |> Transport.SSE.call([server: server] ++ opts)
+    end
+
+    test "a body over :max_body_bytes is answered 413 and the server keeps serving",
+         %{server: s} do
+      conn = post_raw(s, ping_of_size(101), max_body_bytes: 100)
+
+      assert conn.status == 413
+
+      assert %{"error" => %{"message" => "Request body too large"}} =
+               Jason.decode!(conn.resp_body)
+
+      assert post_raw(s, ping_of_size(100), max_body_bytes: 100).status == 200
+    end
+
+    test "a body of exactly :max_body_bytes is handled", %{server: s} do
+      conn = post_raw(s, ping_of_size(100), max_body_bytes: 100)
+
+      assert conn.status == 200
+      assert %{"id" => 7, "result" => %{}} = Jason.decode!(conn.resp_body)
+    end
+
+    test "the default limit is Plug's 8_000_000 bytes", %{server: s} do
+      assert post_raw(s, ping_of_size(8_000_000)).status == 200
+      assert post_raw(s, ping_of_size(8_000_001)).status == 413
+    end
+
+    test "a body read that times out is answered 408", %{server: s} do
+      conn =
+        "{}"
+        |> FailingBodyAdapter.conn(:timeout)
+        |> put_req_header("content-type", "application/json")
+        |> Transport.SSE.call(server: s)
+
+      assert conn.status == 408
+
+      assert %{"error" => %{"message" => "Timed out reading the request body"}} =
+               Jason.decode!(conn.resp_body)
+    end
+
+    test "a body read that fails otherwise is answered 400", %{server: s} do
+      conn =
+        "{}"
+        |> FailingBodyAdapter.conn(:closed)
+        |> put_req_header("content-type", "application/json")
+        |> Transport.SSE.call(server: s)
+
+      assert conn.status == 400
+
+      assert %{"error" => %{"message" => "Could not read the request body"}} =
+               Jason.decode!(conn.resp_body)
+    end
+
+    test "a JSON content type with a body that is not JSON is answered 400", %{server: s} do
+      conn = post_raw(s, "{not json")
+
+      assert conn.status == 400
+      assert %{"error" => %{"message" => "Invalid JSON"}} = Jason.decode!(conn.resp_body)
+    end
+
+    test "a content type other than JSON is answered 415", %{server: s} do
+      conn =
+        :post
+        |> conn("/mcp", "ping")
+        |> put_req_header("content-type", "text/plain")
+        |> Transport.SSE.call(server: s)
+
+      assert conn.status == 415
+    end
+  end
+
   describe "GET /health" do
     test "returns ok" do
       conn =
