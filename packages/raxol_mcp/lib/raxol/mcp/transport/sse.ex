@@ -33,6 +33,14 @@ if Code.ensure_loaded?(Plug.Router) do
     every unidentified request is a DISTINCT anonymous connection that owns
     nothing.
 
+    ## Request bodies
+
+    A `POST /mcp` body is read up to `:max_body_bytes` (default 8_000_000,
+    Plug's own default for both `Plug.Parsers` and `Plug.Conn.read_body/2`).
+    A longer body is answered `413`, a read that times out `408`, a body that
+    is not JSON `400`, a content type other than JSON `415`, and any other
+    read failure `400`, each with a JSON-RPC error rather than a crash.
+
     ## Usage
 
     Mount in a Plug pipeline or start standalone with `Plug.Cowboy`:
@@ -45,8 +53,10 @@ if Code.ensure_loaded?(Plug.Router) do
 
     alias Raxol.MCP.{Deployment, Protocol, Server}
 
+    @default_max_body_bytes 8_000_000
+
     plug(:match)
-    plug(Plug.Parsers, parsers: [:json], json_decoder: Jason)
+    plug(:parse_body)
     plug(:dispatch)
 
     # SSE exposes tools AND reads over the network, so unlike stdio it fails
@@ -72,21 +82,14 @@ if Code.ensure_loaded?(Plug.Router) do
     end
 
     post "/mcp" do
+      case request_body(conn) do
+        {:ok, body, conn} -> respond(conn, body)
+        {:refused, conn} -> conn
+      end
+    end
+
+    defp respond(conn, body) do
       server = conn.private[:mcp_server] || Server
-
-      body =
-        case conn.body_params do
-          %Plug.Conn.Unfetched{} ->
-            {:ok, raw, _conn} = Plug.Conn.read_body(conn)
-
-            case Protocol.decode(raw) do
-              {:ok, decoded} -> decoded
-              {:error, _} -> nil
-            end
-
-          params when is_map(params) ->
-            normalize_body_params(params)
-        end
 
       if body do
         try do
@@ -163,11 +166,84 @@ if Code.ensure_loaded?(Plug.Router) do
     @doc false
     def call(conn, opts) do
       server = Keyword.get(opts, :server, Server)
+      max_body_bytes = Keyword.get(opts, :max_body_bytes, @default_max_body_bytes)
 
       conn
       |> Plug.Conn.put_private(:mcp_server, server)
+      |> Plug.Conn.put_private(:mcp_max_body_bytes, max_body_bytes)
       |> super(opts)
     end
+
+    # -- Request bodies ---------------------------------------------------------
+
+    # Plug.Parsers with this transport's limit, which it does not take at
+    # compile time. It raises on a body it cannot read; each such case gets
+    # its own status here instead of reaching the adapter as a crash.
+    defp parse_body(conn, _opts) do
+      opts =
+        Plug.Parsers.init(
+          parsers: [:json],
+          json_decoder: Jason,
+          length: max_body_bytes(conn)
+        )
+
+      Plug.Parsers.call(conn, opts)
+    rescue
+      Plug.Parsers.RequestTooLargeError -> halt(refuse_body(conn, :too_large))
+      Plug.TimeoutError -> halt(refuse_body(conn, :timeout))
+      Plug.BadRequestError -> halt(refuse_body(conn, :bad_request))
+      Plug.Parsers.ParseError -> halt(refuse_body(conn, :invalid_json))
+      Plug.Parsers.UnsupportedMediaTypeError -> halt(refuse_body(conn, :unsupported_media_type))
+    end
+
+    # A JSON content type was read by `parse_body/2`; anything else is still
+    # unfetched and is read here, under the same limit. `nil` is a body that
+    # did not decode.
+    defp request_body(%{body_params: %Plug.Conn.Unfetched{}} = conn) do
+      case Plug.Conn.read_body(conn, length: max_body_bytes(conn)) do
+        {:ok, raw, conn} ->
+          case Protocol.decode(raw) do
+            {:ok, decoded} -> {:ok, decoded, conn}
+            {:error, _} -> {:ok, nil, conn}
+          end
+
+        {:more, _partial, conn} ->
+          {:refused, refuse_body(conn, :too_large)}
+
+        {:error, reason} ->
+          {:refused, refuse_body(conn, reason)}
+      end
+    end
+
+    defp request_body(%{body_params: params} = conn) when is_map(params),
+      do: {:ok, normalize_body_params(params), conn}
+
+    defp max_body_bytes(conn), do: conn.private[:mcp_max_body_bytes] || @default_max_body_bytes
+
+    defp refuse_body(conn, reason) do
+      {status, code, message} = body_refusal(reason)
+      Logger.warning("[MCP.SSE] POST /mcp body refused: #{inspect(reason)}")
+
+      json = Jason.encode!(Protocol.error_response(nil, code, message))
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, json)
+    end
+
+    defp body_refusal(:too_large),
+      do: {413, Protocol.invalid_request(), "Request body too large"}
+
+    defp body_refusal(:timeout),
+      do: {408, Protocol.invalid_request(), "Timed out reading the request body"}
+
+    defp body_refusal(:invalid_json), do: {400, Protocol.parse_error(), "Invalid JSON"}
+
+    defp body_refusal(:unsupported_media_type),
+      do: {415, Protocol.invalid_request(), "Unsupported content type"}
+
+    defp body_refusal(_reason),
+      do: {400, Protocol.invalid_request(), "Could not read the request body"}
 
     # -- SSE loop ---------------------------------------------------------------
 
