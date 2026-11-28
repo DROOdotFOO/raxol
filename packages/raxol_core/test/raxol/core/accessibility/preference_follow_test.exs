@@ -76,6 +76,23 @@ defmodule Raxol.Core.Accessibility.PreferenceFollowTest do
     end
   end
 
+  test "a map set at the parent path is followed key by key", %{pref_pid: pref_pid} do
+    {:ok, _ref} = EventManager.subscribe([:accessibility_preference_changed])
+
+    accessibility = UserPreferences.get([:accessibility], pref_pid)
+
+    :ok =
+      UserPreferences.set(
+        [:accessibility],
+        %{accessibility | screen_reader: false, high_contrast: true},
+        pref_pid
+      )
+
+    await_server_applied(:screen_reader, false)
+    await_server_applied(:high_contrast, true)
+    refute AccessibilityServer.screen_reader?()
+  end
+
   test "a choice saved in UserPreferences survives enable" do
     prefs = start_supervised!({UserPreferences, [test_mode?: true]}, id: :saved_prefs)
     :ok = UserPreferences.set(Helper.pref_key(:screen_reader), false, prefs)

@@ -9,8 +9,8 @@ defmodule Raxol.Core.UserPreferences do
 
   ## Change events
 
-  Every value that `set/3` or `set_preferences/2` actually changes is
-  dispatched through `Raxol.Core.Events.EventManager` as
+  Every leaf value that `set/3` or `set_preferences/2` actually changes,
+  including each leaf of a map set at a parent path, is dispatched through `Raxol.Core.Events.EventManager` as
   `:preference_changed` with `%{key: path, value: value, source: pid}`, where
   `path` is the full key path and `source` is this process. Setting a value to
   what it already is dispatches nothing, so a listener that writes back the
@@ -273,13 +273,18 @@ defmodule Raxol.Core.UserPreferences do
           | {:error, any()}
           | {:reply, any(), any()}
           | {:noreply, any()}
-  defp handle_preference_change(false, _current_value, value, path, state, from) do
+  defp handle_preference_change(false, current_value, value, path, state, from) do
     new_preferences = put_in(state.preferences, path, value)
 
     Raxol.Core.Runtime.Log.debug("Preference updated: #{inspect(path)} = #{inspect(value)}")
 
     new_state = %{state | preferences: new_preferences}
-    dispatch_change(path, value)
+
+    # A map set at a parent path is reported leaf by leaf, as
+    # set_preferences/2 reports it.
+    current_value
+    |> changed_leaves(value, path)
+    |> Enum.each(fn {leaf, leaf_value} -> dispatch_change(leaf, leaf_value) end)
 
     {caller_pid, _} = from
 
