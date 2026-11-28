@@ -180,6 +180,16 @@ defmodule Raxol.Core.Runtime.ProcessComponent do
   # this clause it would be swallowed, where a non-trapping process would
   # have died with it; the exit from the parent never gets here, gen_server
   # handles that itself.
+  #
+  # A non-trapping process ignores a linked process's normal exit, so this
+  # one does too. Code running in this process links to short-lived helpers:
+  # ExUnit's log capture handler runs a `Task.async` for every log call made
+  # here, and when `init/1` logs before trapping exits, that task's exit can
+  # arrive afterwards as `{:EXIT, task, :normal}`. Stopping on it stopped a
+  # live component with reason `:normal`.
+  def handle_info({:EXIT, _pid, :normal}, %__MODULE__{} = pc),
+    do: {:noreply, pc}
+
   def handle_info({:EXIT, _pid, reason}, %__MODULE__{} = pc),
     do: {:stop, reason, pc}
 

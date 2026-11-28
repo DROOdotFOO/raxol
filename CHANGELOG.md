@@ -32,6 +32,8 @@
 
 ### Fixed
 
+- **Metrics are no longer lost when the process that first touched the metrics tables exits.** `Raxol.Core.Metrics.MetricsCollector` created its two ETS tables in whichever process first recorded or read a metric, and an ETS table is deleted with its owner. A metric recorded from a short-lived process, or every metric when the first caller was one, vanished when that process exited, even while the collector ran; its `terminate/2` comment claimed the tables persisted. One unlinked process per node now owns them, so a metric outlives the process that recorded it and a restart of the collector.
+- **A process component no longer stops when a process linked to it exits normally.** `Raxol.Core.Runtime.ProcessComponent` traps exits and stopped on every `{:EXIT, _, reason}`, `:normal` included, where a process that does not trap exits ignores a normal exit. Short-lived helpers linked to the component, such as the `Task.async` that ExUnit's log capture runs for each log call, could stop a live component with reason `:normal` and unmount it. A normal exit from a linked process is now ignored; any other reason still stops the component.
 - **`raxol acp`: a server whose launcher died stops.** `Raxol.Agent.ClientProtocol.ParentWatch` built its default action and never called it, so the orphaned BEAM kept its agents and journal locks. It now calls `System.stop/1`; the `:on_orphan` option is replaced by `:stop`.
 - **`raxol_agent_client_protocol`: a turn that ends with a permission ask outstanding withdraws it.** `Session` answers the asker `:cancelled` and sends `$/cancel_request` for the client's request, as `session/cancel` already did; the ask no longer waits out its timeout.
 

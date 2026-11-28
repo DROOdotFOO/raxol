@@ -21,7 +21,9 @@ MetricsCollector.get_all_metrics()
 
 Two ETS tables back it: `:raxol_metrics` (an `ordered_set`, so time-ordered
 queries are cheap) and `:raxol_metrics_meta` for metadata and aggregates.
-History is capped at `Raxol.Core.Defaults.history_limit/0`.
+One process per node owns them for the life of the node, so a metric outlives
+the process that recorded it and a restart of the collector. History is capped
+at `Raxol.Core.Defaults.history_limit/0`.
 
 ## Aggregator
 
