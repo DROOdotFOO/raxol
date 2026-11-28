@@ -373,15 +373,11 @@ defmodule Raxol.MCP.ServerTest do
       server: s,
       registry: r
     } do
-      parent = self()
-
       tool = %{
         name: "wait_forever",
         description: "Waits until terminated",
         inputSchema: %{type: "object"},
         callback: fn _args ->
-          send(parent, {:tool_entered, self()})
-
           receive do
             :release -> {:ok, "released"}
           end
@@ -389,6 +385,14 @@ defmodule Raxol.MCP.ServerTest do
       }
 
       Registry.register_tools(r, [tool])
+
+      # The server runs each call in a worker it spawns itself. Whether that
+      # worker reaches the callback before the 50 ms deadline depends on
+      # load, so the test does not wait for the callback: it learns the
+      # worker from the server's spawn event, which always precedes the
+      # cancellation (the caller's call and its cancel cast arrive in order).
+      server_pid = GenServer.whereis(s)
+      :erlang.trace(server_pid, true, [:procs])
 
       caller =
         Task.async(fn ->
@@ -408,20 +412,16 @@ defmodule Raxol.MCP.ServerTest do
           end
         end)
 
-      assert_receive {:tool_entered, callback_pid}
-      callback_ref = Process.monitor(callback_pid)
+      assert_receive {:trace, ^server_pid, :spawn, worker, _initial_call}, 5_000
+      worker_ref = Process.monitor(worker)
+      :erlang.trace(server_pid, false, [:procs])
+
       assert :timed_out = Task.await(caller)
 
-      callback_stopped =
-        receive do
-          {:DOWN, ^callback_ref, :process, ^callback_pid, _reason} -> true
-        after
-          500 -> false
-        end
-
-      unless callback_stopped, do: send(callback_pid, :release)
-
-      assert callback_stopped
+      # Cancellation kills the worker; a callback still waiting is never
+      # released. The bound only decides how long a worker nobody stops
+      # takes to fail the test.
+      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 5_000
       assert Process.alive?(s)
     end
 
