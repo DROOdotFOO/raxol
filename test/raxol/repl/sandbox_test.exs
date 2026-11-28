@@ -1301,14 +1301,18 @@ defmodule Raxol.REPL.SandboxTest do
   end
 
   describe "check/2 input handling and runtime-module sorters" do
-    test "parser warnings on submitted source never reach stderr" do
+    # A parser warning is a diagnostic, emitted to `:standard_error`, which is
+    # one device for the whole node: capturing it would also catch whatever
+    # another async test writes there meanwhile. `Code.with_diagnostics/1`
+    # collects only the diagnostics emitted by this process, and prints none.
+    test "parser warnings on submitted source are never emitted" do
       for code <- [~S|Map."put"(m, :a, 1)|, ~S|Map.'put'(m, :a, 1)|] do
-        stderr =
-          ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        {_, diagnostics} =
+          Code.with_diagnostics(fn ->
             for level <- [:standard, :strict], do: Sandbox.check(code, level)
           end)
 
-        assert stderr == "", "#{code} wrote to stderr: #{inspect(stderr)}"
+        assert diagnostics == [], "#{code} emitted: #{inspect(diagnostics)}"
       end
     end
 
