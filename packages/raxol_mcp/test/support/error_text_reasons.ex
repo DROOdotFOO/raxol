@@ -87,7 +87,7 @@ defmodule Raxol.MCP.TestSupport.ErrorTextReasons do
     def text(_reason), do: "a tuple implementation must never be consulted"
   end
 
-  defmodule SuppliedException do
+  defmodule SuppliedError do
     @moduledoc """
     An exception that supplies text. A callback that RAISES it must still
     answer the registry's fixed `{:callback_raised, module}` text.
