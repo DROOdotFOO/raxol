@@ -17,6 +17,24 @@ defmodule Raxol.Core.Metrics.MetricsCollectorTest do
     :ok
   end
 
+  describe "table ownership" do
+    # Any process may record. A metric must not depend on the recording
+    # process, or on the collector, staying alive.
+    test "a metric outlives the process that recorded it and the collector" do
+      :ok = stop_supervised(MetricsCollector)
+
+      {recorder, ref} =
+        spawn_monitor(fn ->
+          MetricsCollector.record_performance(:outlives_recorder, 7)
+        end)
+
+      assert_receive {:DOWN, ^ref, :process, ^recorder, :normal}
+
+      assert [%{value: 7}] =
+               MetricsCollector.get_metric(:outlives_recorder, :performance)
+    end
+  end
+
   describe "performance metrics" do
     test "records and retrieves performance metrics" do
       # Record some performance metrics
