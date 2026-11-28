@@ -412,7 +412,7 @@ defmodule Raxol.MCP.ServerTest do
           end
         end)
 
-      assert_receive {:trace, ^server_pid, :spawn, worker, _initial_call}, 5_000
+      worker = await_worker_spawn(server_pid)
       worker_ref = Process.monitor(worker)
       :erlang.trace(server_pid, false, [:procs])
 
@@ -423,6 +423,23 @@ defmodule Raxol.MCP.ServerTest do
       # takes to fail the test.
       assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 5_000
       assert Process.alive?(s)
+    end
+
+    # A worker is spawned with a zero-arity fun defined in Raxol.MCP.Server
+    # (`spawn_worker/5`); any other spawn the server makes is skipped.
+    defp await_worker_spawn(server_pid) do
+      receive do
+        {:trace, ^server_pid, :spawn, pid, {:erlang, :apply, [fun, []]}}
+        when is_function(fun, 0) ->
+          if Function.info(fun, :module) == {:module, Server},
+            do: pid,
+            else: await_worker_spawn(server_pid)
+
+        {:trace, ^server_pid, :spawn, _other, _initial_call} ->
+          await_worker_spawn(server_pid)
+      after
+        5_000 -> flunk("the server spawned no callback worker")
+      end
     end
 
     test "rejects callback work above the configured concurrency bound", %{registry: r} do
