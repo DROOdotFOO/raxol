@@ -28,7 +28,7 @@ defmodule Raxol.Terminal.Metrics.MetricsServer do
       MetricsServer.histogram(:latency_ms, 42.5, %{endpoint: :render})
 
       # Query metrics
-      MetricsServer.get(:requests_total, %{path: "/api"})
+      MetricsServer.get_counter(:requests_total, %{path: "/api"})
       MetricsServer.get_all()
 
       # Export for monitoring
