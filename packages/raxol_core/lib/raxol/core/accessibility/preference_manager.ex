@@ -13,6 +13,24 @@ defmodule Raxol.Core.Accessibility.PreferenceManager do
     :silence_announcements
   ]
 
+  @doc "The accessibility keys kept in step with UserPreferences."
+  def sync_keys, do: @sync_keys
+
+  @doc """
+  The accessibility values saved in the UserPreferences process, for the
+  synced keys that hold a boolean. Empty when there is no process.
+  """
+  def load(nil), do: %{}
+
+  def load(user_preferences_pid) do
+    Enum.reduce(@sync_keys, %{}, fn key, saved ->
+      case Raxol.Core.UserPreferences.get([:accessibility, key], user_preferences_pid) do
+        value when is_boolean(value) -> Map.put(saved, key, value)
+        _unset -> saved
+      end
+    end)
+  end
+
   @doc "Merges option keyword list into the current preferences map."
   def merge(current, options) do
     Map.merge(current, Enum.into(options, %{}))

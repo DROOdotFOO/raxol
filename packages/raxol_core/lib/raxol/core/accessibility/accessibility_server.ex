@@ -338,7 +338,13 @@ defmodule Raxol.Core.Accessibility.AccessibilityServer do
         _from,
         state
       ) do
-    preferences = PreferenceManager.merge(state.preferences, options)
+    # A choice saved in UserPreferences is the starting point, and an option
+    # passed here overrides it; pushing this server's defaults out instead
+    # overwrote a saved `screen_reader: false` on every start.
+    preferences =
+      state.preferences
+      |> Map.merge(PreferenceManager.load(user_preferences_pid))
+      |> PreferenceManager.merge(options)
 
     new_state = %{
       state
@@ -539,6 +545,20 @@ defmodule Raxol.Core.Accessibility.AccessibilityServer do
     {:noreply, %{state | announcements: new_announcements}}
   end
 
+  # A change made in this server's UserPreferences process. A change this
+  # server wrote out itself arrives here with the value it already holds and
+  # is ignored, so it is neither applied twice nor announced twice.
+  def handle_manager_cast({:follow_preference, key, value, source}, state) do
+    if follows?(state, key, source) and Map.get(state.preferences, key) != value do
+      if Process.whereis(EventManager),
+        do: EventManager.dispatch({:accessibility_preference_changed, key, value})
+
+      {:noreply, %{state | preferences: Map.put(state.preferences, key, value)}}
+    else
+      {:noreply, state}
+    end
+  end
+
   def handle_manager_cast({:announce, message, opts}, state)
       when is_binary(message) do
     new_announcements = process_announcement(state, message, opts)
@@ -598,6 +618,23 @@ defmodule Raxol.Core.Accessibility.AccessibilityServer do
   def handle_preference_changed_event({:preference_changed, _key, _value}),
     do: :ok
 
+  # EventManager calls this with the data `Raxol.Core.UserPreferences`
+  # dispatches on a change. It casts, never calls: it can run while this
+  # server is itself inside a call to UserPreferences.
+  def handle_preference_changed_event(
+        :preference_changed,
+        %{key: [:accessibility, key], value: value, source: source}
+      ) do
+    # Only a boolean is a choice; `nil` is an unset key (see
+    # `PreferenceManager.load/1`).
+    if key in PreferenceManager.sync_keys() and is_boolean(value),
+      do: GenServer.cast(__MODULE__, {:follow_preference, key, value, source})
+
+    :ok
+  end
+
+  def handle_preference_changed_event(:preference_changed, _data), do: :ok
+
   def handle_theme_changed_event({:theme_changed, _theme}), do: :ok
 
   @impl Raxol.Core.Behaviours.BaseManager
@@ -614,6 +651,12 @@ defmodule Raxol.Core.Accessibility.AccessibilityServer do
   end
 
   # Private helpers
+
+  defp follows?(%{enabled: true, user_preferences_pid: prefs}, _key, source)
+       when not is_nil(prefs),
+       do: GenServer.whereis(prefs) == source
+
+  defp follows?(_state, _key, _source), do: false
 
   defp process_announcement(state, message, opts) do
     AnnouncementQueue.process(
