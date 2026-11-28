@@ -45,6 +45,7 @@ if Code.ensure_loaded?(Plug.Router) do
     """
 
     @accept_json "application/json"
+    @max_body_bytes 8_000_000
     @accept_sse "text/event-stream"
 
     @type state :: %{
@@ -197,6 +198,7 @@ if Code.ensure_loaded?(Plug.Router) do
     defp checked(conn, state, era, :ok) do
       case read_message(conn) do
         {:ok, message, conn} -> era.answer(conn, state, message)
+        {:too_large, conn} -> Plug.Conn.send_resp(conn, 413, "too large")
         {:error, conn} -> Plug.Conn.send_resp(conn, 400, "unparseable")
       end
     end
@@ -221,14 +223,24 @@ if Code.ensure_loaded?(Plug.Router) do
       end
     end
 
-    # Read and decode the JSON-RPC body of a request.
-    @spec read_message(Plug.Conn.t()) :: {:ok, map(), Plug.Conn.t()} | {:error, Plug.Conn.t()}
+    # Read and decode the JSON-RPC body of a request, up to Plug's default
+    # read length. A longer body is `:too_large`, and a read that fails, like
+    # one that does not decode, is an `:error`.
+    @spec read_message(Plug.Conn.t()) ::
+            {:ok, map(), Plug.Conn.t()} | {:too_large | :error, Plug.Conn.t()}
     defp read_message(conn) do
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      case Plug.Conn.read_body(conn, length: @max_body_bytes) do
+        {:ok, body, conn} ->
+          case Jason.decode(body) do
+            {:ok, %{} = message} -> {:ok, message, conn}
+            _undecodable -> {:error, conn}
+          end
 
-      case Jason.decode(body) do
-        {:ok, %{} = message} -> {:ok, message, conn}
-        _undecodable -> {:error, conn}
+        {:more, _partial, conn} ->
+          {:too_large, conn}
+
+        {:error, _reason} ->
+          {:error, conn}
       end
     end
 
