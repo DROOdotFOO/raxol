@@ -1,7 +1,7 @@
 defmodule RaxolTerminal.MixProject do
   use Mix.Project
 
-  @version "2.9.0"
+  @version "2.9.2"
   @source_url "https://github.com/DROOdotFOO/raxol"
 
   def project do
