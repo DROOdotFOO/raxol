@@ -6,7 +6,10 @@ defmodule RaxolPlayground.ReleaseManifestCache do
   alias RaxolPlayground.ReleaseManifest
 
   @table __MODULE__
-  @url "https://github.com/DROOdotFOO/raxol-agent/releases/download/raxol-cli-channel/latest.json"
+  # GitHub's Latest raxol-cli-v* release, through its immutable manifest asset.
+  # The URL redirects twice (to the tagged asset, then to asset storage); every
+  # hop must stay on HTTPS.
+  @url "https://github.com/DROOdotFOO/raxol-agent/releases/latest/download/raxol-cli-manifest.json"
   @fresh_ms :timer.seconds(60)
   @stale_ms :timer.minutes(5)
 
@@ -35,12 +38,10 @@ defmodule RaxolPlayground.ReleaseManifestCache do
   end
 
   defp refresh(opts, stale, now, stale_limit_ms) do
-    request_options =
-      opts
-      |> request_options(stale)
-      |> Req.new()
-
-    request_options
+    opts
+    |> request_options(stale)
+    |> Req.new()
+    |> Req.Request.prepend_request_steps(require_https: &require_https/1)
     |> Req.get()
     |> handle_response(stale, now, stale_limit_ms)
   end
@@ -50,6 +51,8 @@ defmodule RaxolPlayground.ReleaseManifestCache do
       url: @url,
       headers: conditional_headers(stale),
       retry: false,
+      # The asset storage hop carries a signed, expiring URL; keep it out of logs.
+      redirect_log_level: false,
       decode_body: false,
       receive_timeout: 5_000,
       connect_options: [timeout: 3_000]
@@ -57,6 +60,13 @@ defmodule RaxolPlayground.ReleaseManifestCache do
 
     Keyword.merge(base, Keyword.get(opts, :req_options, []))
   end
+
+  # Request steps run again on every redirect hop, so this refuses a
+  # redirect to any scheme but https before it is fetched.
+  defp require_https(%Req.Request{url: %URI{scheme: "https"}} = request), do: request
+
+  defp require_https(%Req.Request{url: url} = request),
+    do: {request, %RuntimeError{message: "refusing non-https manifest URL #{URI.to_string(url)}"}}
 
   defp conditional_headers({:ok, %{etag: etag}, _fetched_at}),
     do: [{"if-none-match", etag}]
