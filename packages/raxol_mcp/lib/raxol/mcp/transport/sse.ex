@@ -35,8 +35,10 @@ if Code.ensure_loaded?(Plug.Router) do
 
     ## Request bodies
 
-    A `POST /mcp` body is read up to `:max_body_bytes` (default 8_000_000,
-    Plug's own default for both `Plug.Parsers` and `Plug.Conn.read_body/2`).
+    A `POST /mcp` body is read up to `:max_body_bytes` (default
+    `Raxol.MCP.Protocol.max_message_bytes/0`, 8_000_000, Plug's own default for
+    both `Plug.Parsers` and `Plug.Conn.read_body/2`, and the stdio transport's
+    line limit).
     A longer body is answered `413`, a read that times out `408`, a body that
     is not JSON `400`, a content type other than JSON `415`, and any other
     read failure `400`, each with a JSON-RPC error rather than a crash.
@@ -53,7 +55,7 @@ if Code.ensure_loaded?(Plug.Router) do
 
     alias Raxol.MCP.{Deployment, Protocol, Server}
 
-    @default_max_body_bytes 8_000_000
+    @default_max_body_bytes Protocol.max_message_bytes()
 
     plug(:match)
     plug(:parse_body)
