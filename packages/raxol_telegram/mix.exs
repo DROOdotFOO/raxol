@@ -11,6 +11,12 @@ defmodule RaxolTelegram.MixProject do
       elixir: "~> 1.17 or ~> 1.18 or ~> 1.19 or ~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
+      # telegex declares plug for its own dev and test only, yet compiles its
+      # Hook.Server whenever `Plug` is loaded. In a clean deps build an earlier
+      # dep has loaded `Plug`, while pruned code paths keep the rest of plug
+      # (`Plug.Parsers.JSON`) out of telegex's reach, so it fails to compile.
+      # Unpruned, plug's modules are found. Affects builds of this project only.
+      prune_code_paths: false,
       dialyzer: [
         ignore_warnings: ".dialyzer_ignore.exs"
       ],
