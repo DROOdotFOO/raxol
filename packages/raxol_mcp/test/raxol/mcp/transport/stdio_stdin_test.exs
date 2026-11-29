@@ -91,11 +91,12 @@ defmodule Raxol.MCP.Transport.StdioStdinTest do
       assert ids(result.frames) == [nil, 2]
     end
 
-    test "on the default device the transport reads stdin and guards it" do
+    test "on the default device the transport reads stdin and guards it, once" do
       result = StdinChild.run(ping_line(1, 50) <> "\n")
 
       assert result.reports.input == :stdin
       assert result.reports.guarded == true
+      assert result.reports.second_install == {:error, :already_guarded}
       assert ids(result.frames) == [1]
     end
   end

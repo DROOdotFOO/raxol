@@ -51,6 +51,7 @@ defmodule StdinChild do
     state = :sys.get_state(transport)
     report(:input, elem(state.input, 0))
     report(:guarded, is_pid(state.guard))
+    report(:second_install, Raxol.MCP.Transport.Stdio.InputGuard.install(self()))
 
     if mode in ["strays", "strays_binary"], do: report(:strays, strays(before))
 

@@ -50,17 +50,35 @@ defmodule Raxol.MCP.Transport.Stdio.InputGuard do
         {:error, :no_user}
 
       real ->
-        guard = spawn(fn -> init(owner, real) end)
-
-        if swap_name(real, guard) do
-          moved = redirect(real, guard)
-          send(guard, {:installed, moved})
-          {:ok, guard}
-        else
-          Process.exit(guard, :kill)
-          {:error, :user_name_taken}
-        end
+        # A guard standing in for `user` already: wrapping it would leave the
+        # name unrestorable once the inner one stops first.
+        if ping(real) == :guarded, do: {:error, :already_guarded}, else: install(owner, real)
     end
+  end
+
+  defp install(owner, real) do
+    answers = relay_answers(real)
+    guard = spawn(fn -> init(owner, real) end)
+
+    if swap_name(real, guard) do
+      moved = redirect(real, guard, answers)
+      send(guard, {:installed, moved})
+      {:ok, guard}
+    else
+      Process.exit(guard, :kill)
+      {:error, :user_name_taken}
+    end
+  end
+
+  @doc false
+  # How the `user` process and `standard_error` answer a request they do not
+  # know. A master is told apart by which of the two its relay answers like,
+  # so the two must differ (they do on OTP 29: `{:error, :request}` and
+  # `{:error, {:request, ping}}`).
+  @spec relay_answers(pid()) :: %{user: term(), standard_error: term()}
+  def relay_answers(user \\ Process.whereis(:user)) do
+    stderr = Process.whereis(:standard_error)
+    %{user: ping(user), standard_error: if(stderr, do: ping(stderr), else: :none)}
   end
 
   @doc false
@@ -86,8 +104,8 @@ defmodule Raxol.MCP.Transport.Stdio.InputGuard do
       false
   end
 
-  defp redirect(real, guard) do
-    targets = MapSet.new([real | masters_relaying_to_user()])
+  defp redirect(real, guard, answers) do
+    targets = MapSet.new([real | masters_relaying_to_user(answers)])
 
     moved =
       for pid <- Process.list(),
@@ -108,20 +126,32 @@ defmodule Raxol.MCP.Transport.Stdio.InputGuard do
   end
 
   # Asked through each master, the ping comes back from the guard when the
-  # master relays by name, and `group`'s own answer to an unknown request,
-  # `{:error, :request}`, when it relays to the `user` process. Any other
-  # answer is some other io server, which is left alone.
-  defp masters_relaying_to_user do
-    for {app, _description, _vsn} <- Application.started_applications(),
-        master = :application_controller.get_master(app),
-        is_pid(master),
-        ping(master) == {:error, :request},
-        do: master
+  # master relays by name, and as the `user` process answers it when the
+  # master relays to that process. Any other answer is some other io server,
+  # which is left alone. Moving a master that relays to `standard_error` would
+  # send its output to stdout, so when the two answers cannot be told apart no
+  # master is moved at all.
+  defp masters_relaying_to_user(%{user: user, standard_error: stderr}) do
+    if user == stderr or user == :timeout do
+      Logger.warning(
+        "[MCP.Stdio] Cannot tell io relayed to user from io relayed to standard_error " <>
+          "(both answer #{inspect(user)}); stray reads through application masters " <>
+          "are not refused"
+      )
+
+      []
+    else
+      for {app, _description, _vsn} <- Application.started_applications(),
+          master = :application_controller.get_master(app),
+          is_pid(master),
+          ping(master) == user,
+          do: master
+    end
   end
 
-  defp ping(master) do
+  defp ping(server) do
     ref = make_ref()
-    send(master, {:io_request, self(), ref, @ping})
+    send(server, {:io_request, self(), ref, @ping})
 
     receive do
       {:io_reply, ^ref, reply} -> reply

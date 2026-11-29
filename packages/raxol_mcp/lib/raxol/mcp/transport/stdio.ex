@@ -43,6 +43,9 @@ defmodule Raxol.MCP.Transport.Stdio do
   had fd 0 registered, and the port takes it over. It is expected, and it goes
   wherever Logger writes, which must be stderr (see "Important").
 
+  Closing the port leaves fds 0 and 1 open, so a transport restarted by its
+  supervisor opens a new port and reads on from where the last one stopped.
+
   ## Stray reads
 
   While the port reads stdin, any read that reaches `user` would take fd 0
@@ -57,7 +60,14 @@ defmodule Raxol.MCP.Transport.Stdio do
   that place too, so masters started later relay to it. An application whose
   master relays elsewhere is left alone: `raxol mcp` points
   `application_controller` at `standard_error`, which refuses reads itself.
-  When the transport stops, everything is put back.
+  Which master relays where is told by how it answers a request no io server
+  knows, compared with how `user` and `standard_error` answer it directly; if
+  those two answers ever coincide, no master's processes are moved and one
+  warning says so. When the transport stops, everything is put back. A
+  second transport on standard input finds the guard in place, logs a
+  warning, and installs none of its own. The guard's warnings, like the
+  transport's, go through Logger, so to stderr on both `raxol mcp` and
+  `mix mcp.server`.
 
   Known limits:
 
@@ -502,6 +512,14 @@ defmodule Raxol.MCP.Transport.Stdio do
     case InputGuard.install(self()) do
       {:ok, guard} ->
         guard
+
+      {:error, :already_guarded} ->
+        Logger.warning(
+          "[MCP.Stdio] Another transport already guards stdin; two transports " <>
+            "reading one stdin will split its lines between them"
+        )
+
+        nil
 
       {:error, reason} ->
         Logger.warning("[MCP.Stdio] Stray reads of stdin are not refused: #{inspect(reason)}")
