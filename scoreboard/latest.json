@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "commit": "9229fe428102506e119f935072a94652d7e128dc",
+  "commit": "2708bb28dee7ea0da467fd99e358314666dea713",
   "toolchain": {
     "elixir": "1.20.2",
     "otp": "29.0.3",
@@ -13,14 +13,14 @@
     "buffer.80x24.flat_bytes_per_cell": 456.29,
     "buffer.80x24.heap_bytes_per_cell": 240.25,
     "flex.keyframe.bytes": 6537,
-    "flex.keyframe.reductions": 749559,
+    "flex.keyframe.reductions": 751037,
     "table.keyframe.bytes": 5918,
-    "table.keyframe.reductions": 1774569,
+    "table.keyframe.reductions": 1766833,
     "table.keystroke.bytes": 1195.6,
-    "table.keystroke.reductions": 1730695,
-    "table.keystroke.work_ratio": 0.975,
+    "table.keystroke.reductions": 1734054,
+    "table.keystroke.work_ratio": 0.981,
     "table.screen.heap_bytes_per_cell": 90.08
   },
-  "recorded_at": "2026-11-28T21:40:41.090Z",
-  "run_id": 46192347812
+  "recorded_at": "2026-11-29T20:00:05.310Z",
+  "run_id": 46298174552
 }
