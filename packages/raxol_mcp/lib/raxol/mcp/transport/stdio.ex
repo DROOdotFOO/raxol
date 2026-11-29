@@ -15,6 +15,66 @@ defmodule Raxol.MCP.Transport.Stdio do
   transport therefore sets both devices to latin1, in which a byte is a
   character, and reads and writes binaries.
 
+  ## Line limit
+
+  A line longer than `:max_line_bytes` (default 8_000_000, the SSE
+  transport's `:max_body_bytes`; the terminator is not counted) is refused
+  as it arrives: it is answered with one JSON-RPC error, id `null`, code
+  `-32600`, "Request line too large", and one warning is logged. The rest of
+  the line is discarded as it streams in, and the next line is read as usual.
+  A line of exactly the limit is served.
+
+  On the VM's standard input (`:io_device` `:stdio`, the default, while
+  this process's group leader is `user` or an application master;
+  `:standard_io`, likewise; `:user`; or the `user` process itself, as
+  `mix mcp.server` passes it), the transport reads fd 0 through a
+  `{:fd, 0, 1}` port opened `:in`, in pieces of at most 64 KiB, so it never
+  holds more than the limit plus one piece, however long the line. Reading
+  through `user` instead would not bound anything: under `-noshell`, `user`
+  collects a whole line as a charlist before handing it over (about 60 bytes
+  of memory per byte of input). If the port cannot be opened, the transport
+  logs one warning and reads `user` as before; the limit then still decides
+  what is refused, but not how much memory a line takes. Any other device (a
+  test's) is read with `IO.binread/2`, with the same rule and the same caveat.
+  stdout is written as before, through `user`, by this process alone.
+
+  On macOS, opening the port logs one `[error]` from the runtime ("...
+  stealing control of fd=0 from resource prim_tty:tty"): `user`'s tty reader
+  had fd 0 registered, and the port takes it over. It is expected, and it goes
+  wherever Logger writes, which must be stderr (see "Important").
+
+  ## Stray reads
+
+  While the port reads stdin, any read that reaches `user` would take fd 0
+  back: `user`'s tty reader registers fd 0 again, and from then on stdin goes
+  to `user`, not to the transport, for good. So before the port opens, the
+  transport puts an io server in place of `user` that passes output through
+  unchanged and answers every read (`get_line`, `get_chars`, `get_until`,
+  `get_password`) with `{:error, :enotsup}`, logging one warning per reading
+  process. It takes the name `user`; becomes the group leader of every process
+  whose group leader was `user`, or an application master that relays io to
+  `user`; and, when `application_controller`'s group leader is `user`, takes
+  that place too, so masters started later relay to it. An application whose
+  master relays elsewhere is left alone: `raxol mcp` points
+  `application_controller` at `standard_error`, which refuses reads itself.
+  When the transport stops, everything is put back.
+
+  Known limits:
+
+    * An application master keeps the device it relays to in its own state,
+      so it cannot be moved, only its processes. A process that later makes
+      such a master its group leader itself (`Process.group_leader/2`) reads
+      `user` directly, and takes stdin from the transport.
+    * `:application.get_application/0` (and `/1` with a pid) finds an
+      application through the group leader, so in a process moved off a
+      master it returns `:undefined` while the transport runs, and so do the
+      calls that use it: `:application.get_env/1`, `get_key/1`,
+      `get_all_env/0` and `get_all_key/0`. This applies only to applications
+      whose master relays to `user` (under `mix` or `elixir`, not in the
+      `raxol mcp` release). `Application.get_env/2,3`,
+      `:application.get_application/1` with a module, and per-application log
+      levels are unaffected.
+
   ## Ordering and cancellation
 
   The reader never waits for the server: each line goes out in read order
@@ -66,7 +126,9 @@ defmodule Raxol.MCP.Transport.Stdio do
   ## Important
 
   When using this transport, configure Logger to write to stderr to avoid
-  corrupting the JSON-RPC stream on stdout:
+  corrupting the JSON-RPC stream on stdout (the transport itself logs a
+  refused line, a refused stray read and, on macOS, the runtime's message
+  when the port opens):
 
       config :logger, :default_handler, %{config: %{type: :standard_error}}
 
@@ -80,24 +142,35 @@ defmodule Raxol.MCP.Transport.Stdio do
   require Logger
 
   alias Raxol.MCP.{Protocol, Server}
+  alias Raxol.MCP.Transport.Stdio.{InputGuard, LineFramer}
+
+  # The port's line buffer. A longer line arrives as a run of `:noeol` pieces
+  # of this size, so the reader holds at most `:max_line_bytes` plus one piece.
+  @port_piece_bytes 65_536
 
   defstruct [
     :server,
     :reader,
-    :io_device,
+    :input,
+    :guard,
     :output_device,
     :server_monitor,
     :requests,
+    :max_line_bytes,
     in_flight: %{},
     closing: false
   ]
 
+  @type input :: {:stdin, user :: pid()} | {:device, IO.device()}
+
   @type t :: %__MODULE__{
           server: GenServer.server(),
           reader: pid() | nil,
+          input: input(),
+          guard: pid() | nil,
           server_monitor: reference() | nil,
-          io_device: IO.device(),
           output_device: IO.device(),
+          max_line_bytes: pos_integer(),
           requests: :gen_server.request_id_collection(),
           in_flight: %{optional(term()) => reference()},
           closing: boolean()
@@ -112,8 +185,13 @@ defmodule Raxol.MCP.Transport.Stdio do
 
   - `:server` -- MCP Server pid or name (default: `Raxol.MCP.Server`)
   - `:name` -- GenServer name (optional)
-  - `:io_device` -- input device (default: `:stdio`), useful for testing
+  - `:io_device` -- input device (default: `:stdio`). `:stdio`, `:standard_io`,
+    `:user` and the `user` process mean the VM's standard input, read through
+    a port (see "Line limit"); any other device, such as a test's, is read with `IO.binread/2`
   - `:output_device` -- output device (default: `:stdio`), useful for testing
+  - `:max_line_bytes` -- the longest line accepted, terminator not counted
+    (default: `Raxol.MCP.Protocol.max_message_bytes/0`, 8_000_000, the SSE
+    transport's `:max_body_bytes` default)
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -129,13 +207,18 @@ defmodule Raxol.MCP.Transport.Stdio do
     # exit keeps a reader crash a clean close rather than a crash here.
     Process.flag(:trap_exit, true)
     server = Keyword.get(opts, :server, Server)
-    io_device = Keyword.get(opts, :io_device, :stdio)
-    output_device = Keyword.get(opts, :output_device, :stdio)
+    max_line_bytes = Keyword.get(opts, :max_line_bytes, Protocol.max_message_bytes())
 
+    unless is_integer(max_line_bytes) and max_line_bytes > 0,
+      do: raise(ArgumentError, ":max_line_bytes must be a positive integer")
+
+    # Resolved now, to pids, because once the input guard is in place `:user`
+    # names the guard and this process's group leader may be the guard too.
     state = %__MODULE__{
       server: server,
-      io_device: io_device,
-      output_device: output_device,
+      input: resolve_input(Keyword.get(opts, :io_device, :stdio)),
+      output_device: resolve_output(Keyword.get(opts, :output_device, :stdio)),
+      max_line_bytes: max_line_bytes,
       requests: :gen_server.reqids_new()
     }
 
@@ -156,25 +239,30 @@ defmodule Raxol.MCP.Transport.Stdio do
         server_monitor = Process.monitor(server)
         Server.subscribe(server, self())
 
+        Enum.each([input_device(state.input), state.output_device], &byte_transparent/1)
+        # Before the port opens: a read that reached `user` first would take
+        # fd 0 back from the port.
+        guard = guard_input(state.input)
         parent = self()
-        io_device = state.io_device
-        Enum.each([io_device, state.output_device], &byte_transparent/1)
-        reader = spawn_link(fn -> read_loop(io_device, parent) end)
+        input = state.input
+        max = state.max_line_bytes
+        reader = spawn_link(fn -> read(input, parent, max) end)
 
-        {:noreply, %{state | reader: reader, server_monitor: server_monitor}}
+        {:noreply, %{state | reader: reader, guard: guard, server_monitor: server_monitor}}
     end
   end
 
   # A `:normal` stop does not take the linked reader down (it is not trapping,
   # so it ignores a normal exit), and a reader left blocked in `IO.binread/2`
   # would go on consuming input meant for whatever runs next.
+  # The guard goes after the reader, so stdin is never left to `user` while
+  # the port still reads it.
   @impl GenServer
-  def terminate(_reason, %{reader: reader}) when is_pid(reader) do
-    Process.exit(reader, :kill)
+  def terminate(_reason, state) do
+    if is_pid(state.reader), do: Process.exit(state.reader, :kill)
+    if is_pid(state.guard), do: InputGuard.uninstall(state.guard)
     :ok
   end
-
-  def terminate(_reason, _state), do: :ok
 
   @impl Raxol.Core.Behaviours.BaseManager
   def handle_manager_info({:stdio_line, line}, state) do
@@ -191,6 +279,28 @@ defmodule Raxol.MCP.Transport.Stdio do
 
         {:noreply, state}
     end
+  end
+
+  def handle_manager_info(:stdio_line_too_long, state) do
+    Logger.warning(
+      "[MCP.Stdio] Refused a line over #{state.max_line_bytes} bytes; " <>
+        "discarding the rest of it"
+    )
+
+    error =
+      Protocol.error_response(nil, Protocol.invalid_request(), "Request line too large")
+
+    write_response(state.output_device, error)
+    {:noreply, state}
+  end
+
+  def handle_manager_info({:stdio_port_unavailable, reason}, state) do
+    Logger.warning(
+      "[MCP.Stdio] Could not read stdin through a port (#{inspect(reason)}); " <>
+        "reading the user device instead, which holds each line whole"
+    )
+
+    {:noreply, state}
   end
 
   def handle_manager_info({:mcp_notification, notification}, state) do
@@ -359,8 +469,85 @@ defmodule Raxol.MCP.Transport.Stdio do
   defp erlang_device(:stdio), do: :standard_io
   defp erlang_device(device), do: device
 
-  defp read_loop(io_device, parent) do
-    case IO.binread(io_device, :line) do
+  defp resolve_input(device) when device in [:stdio, :standard_io, :user] do
+    user = Process.whereis(:user)
+
+    if user != nil and (device == :user or stdin_leader?()),
+      do: {:stdin, user},
+      else: {:device, device}
+  end
+
+  # `mix mcp.server` passes the `user` process itself.
+  defp resolve_input(device) when is_pid(device) do
+    if device == Process.whereis(:user), do: {:stdin, device}, else: {:device, device}
+  end
+
+  defp resolve_input(device), do: {:device, device}
+
+  # `:stdio` is standard input when this process's group leader is `user`, or
+  # an application master, which relays to it.
+  defp stdin_leader? do
+    Process.group_leader() == Process.whereis(:user) or
+      match?({:ok, _app}, :application.get_application(self()))
+  end
+
+  defp resolve_output(device) when device in [:stdio, :standard_io], do: Process.group_leader()
+  defp resolve_output(:user), do: Process.whereis(:user) || :user
+  defp resolve_output(device), do: device
+
+  defp input_device({:stdin, user}), do: user
+  defp input_device({:device, device}), do: device
+
+  defp guard_input({:stdin, _user}) do
+    case InputGuard.install(self()) do
+      {:ok, guard} ->
+        guard
+
+      {:error, reason} ->
+        Logger.warning("[MCP.Stdio] Stray reads of stdin are not refused: #{inspect(reason)}")
+        nil
+    end
+  end
+
+  defp guard_input({:device, _device}), do: nil
+
+  # The reader: stdin through a port when it can be opened, else the device.
+  defp read({:stdin, user}, parent, max) do
+    case open_stdin() do
+      {:ok, port} ->
+        read_port(port, parent, LineFramer.new(max))
+
+      {:error, reason} ->
+        send(parent, {:stdio_port_unavailable, reason})
+        read_device(user, parent, LineFramer.new(max))
+    end
+  end
+
+  defp read({:device, device}, parent, max), do: read_device(device, parent, LineFramer.new(max))
+
+  defp open_stdin do
+    {:ok, Port.open({:fd, 0, 1}, [:in, :binary, :eof, {:line, @port_piece_bytes}])}
+  rescue
+    e in ArgumentError -> {:error, Exception.message(e)}
+  end
+
+  defp read_port(port, parent, framer) do
+    receive do
+      {^port, {:data, {tag, piece}}} ->
+        {events, framer} = LineFramer.feed(framer, tag, piece)
+        Enum.each(events, &report(&1, parent))
+        read_port(port, parent, framer)
+
+      {^port, :eof} ->
+        framer |> LineFramer.finish() |> Enum.each(&report(&1, parent))
+        send(parent, {:stdio_eof, :eof})
+    end
+  end
+
+  # A device holds each line whole before handing it over, so here the limit
+  # decides what is refused but cannot bound memory.
+  defp read_device(device, parent, framer) do
+    case IO.binread(device, :line) do
       :eof ->
         send(parent, {:stdio_eof, :eof})
 
@@ -368,16 +555,18 @@ defmodule Raxol.MCP.Transport.Stdio do
         send(parent, {:stdio_eof, reason})
 
       line when is_binary(line) ->
-        trimmed =
-          line |> String.trim_trailing("\n") |> String.trim_trailing("\r")
-
-        if trimmed != "" do
-          send(parent, {:stdio_line, trimmed})
-        end
-
-        read_loop(io_device, parent)
+        {events, framer} = LineFramer.feed(framer, :eol, String.trim_trailing(line, "\n"))
+        Enum.each(events, &report(&1, parent))
+        read_device(device, parent, framer)
     end
   end
+
+  defp report({:line, line}, parent) do
+    trimmed = line |> String.trim_trailing("\n") |> String.trim_trailing("\r")
+    if trimmed != "", do: send(parent, {:stdio_line, trimmed})
+  end
+
+  defp report(:too_long, parent), do: send(parent, :stdio_line_too_long)
 
   defp write_response(device, response) do
     data = Protocol.encode!(response)

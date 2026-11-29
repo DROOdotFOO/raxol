@@ -492,4 +492,63 @@ defmodule Raxol.MCP.Transport.StdioTest do
       assert_receive {:DOWN, ^reader_ref, :process, _reader, :killed}, @timeout
     end
   end
+
+  describe "the line limit on a device" do
+    # A device hands over each line whole, so here the limit decides what is
+    # refused; the memory bound is the port's (stdio_stdin_test.exs).
+    defp start_limited(server, max) do
+      {:ok, io} = PushIO.start_link()
+
+      {:ok, transport} =
+        Transport.Stdio.start_link(
+          server: server,
+          io_device: io,
+          output_device: io,
+          max_line_bytes: max
+        )
+
+      %{io: io, transport: transport, transport_ref: Process.monitor(transport)}
+    end
+
+    # A `ping` request padded to exactly `bytes` bytes.
+    defp ping_line(id, bytes) do
+      head = ~s({"jsonrpc":"2.0","id":#{id},"method":"ping","pad":")
+      head <> String.duplicate("x", bytes - byte_size(head) - 2) <> ~s("})
+    end
+
+    test "a line at the limit is served, one over it is answered once with id null, and the next is served",
+         %{server: server} do
+      %{io: io} = ctx = start_limited(server, 100)
+
+      PushIO.push(io, ping_line(1, 100))
+      assert %{id: 1, result: %{}} = next_frame(io)
+
+      PushIO.push(io, ping_line(2, 101))
+
+      assert %{id: nil, error: %{"code" => -32_600, "message" => "Request line too large"}} =
+               next_frame(io)
+
+      PushIO.push(io, ping_line(3, 50))
+      assert %{id: 3, result: %{}} = next_frame(io)
+
+      assert_eof_stops(ctx)
+    end
+
+    test "the default is Protocol.max_message_bytes/0", %{transport: transport} do
+      assert :sys.get_state(transport).max_line_bytes == Protocol.max_message_bytes()
+    end
+
+    test "a limit that is not a positive integer is refused at start", %{server: server} do
+      Process.flag(:trap_exit, true)
+
+      for bad <- [0, -1, "100", nil] do
+        assert {:error, {%ArgumentError{}, _}} =
+                 Transport.Stdio.start_link(
+                   server: server,
+                   io_device: :stdio,
+                   max_line_bytes: bad
+                 )
+      end
+    end
+  end
 end
