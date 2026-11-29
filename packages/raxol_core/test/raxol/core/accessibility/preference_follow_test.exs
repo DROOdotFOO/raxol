@@ -14,13 +14,11 @@ defmodule Raxol.Core.Accessibility.PreferenceFollowTest do
 
   setup do
     prefs_name = :"user_prefs_follow_#{System.unique_integer([:positive])}"
+    # Nothing to restore afterwards. The helper's `Accessibility.enable/2`
+    # starts the named AccessibilityServer linked to this test process, and
+    # the UserPreferences under the test, so both stop when the test exits,
+    # before any on_exit callback runs; the next test starts its own.
     {:ok, context} = Helper.setup_test_preferences_with_events(prefs_name)
-
-    on_exit(fn ->
-      Accessibility.set_screen_reader(true)
-      Accessibility.set_high_contrast(false)
-    end)
-
     context
   end
 
