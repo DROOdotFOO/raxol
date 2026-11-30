@@ -153,8 +153,10 @@ defmodule Raxol.Core.Runtime.Lifecycle do
 
     app_module = Keyword.fetch!(options, :app_module)
 
+    log_options = Keyword.delete(options, :authenticated_user)
+
     Log.info_with_context(
-      "[#{__MODULE__}] initializing for #{inspect(app_module)} with options: #{inspect(options)}"
+      "[#{__MODULE__}] initializing for #{inspect(app_module)} with options: #{inspect(log_options)}"
     )
 
     options =

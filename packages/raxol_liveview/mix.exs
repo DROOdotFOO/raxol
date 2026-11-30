@@ -45,10 +45,9 @@ defmodule RaxolLiveView.MixProject do
       {:jason, "~> 1.4"},
 
       # Phoenix LiveView integration (optional -- module guards with Code.ensure_loaded?)
-      # Deliberately wide: narrowing it would drop LiveView lines in a minor
-      # release. It admits versions with advisories, so the README tells users
-      # to require phoenix ~> 1.8.17 and phoenix_live_view ~> 1.2.15 themselves.
-      {:phoenix_live_view, "~> 0.20 or ~> 1.0", optional: true},
+      {:phoenix_live_view, "~> 1.0.20 or ~> 1.1.34 or ~> 1.2.15", optional: true},
+      {:phoenix, "~> 1.6.18 or ~> 1.7.25 or ~> 1.8.17", optional: true},
+      {:plug, "~> 1.20.4", optional: true},
       {:phoenix_html, "~> 4.0 or ~> 3.3", optional: true},
 
       # Dev/test only
