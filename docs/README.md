@@ -2,6 +2,10 @@
 
 Raxol is a multi-surface application runtime for Elixir. One TEA module renders to terminal, browser, SSH, and MCP.
 
+For the extracted, ready-to-run agent stack built on this framework, including
+the agent runtime, payments, broker, and CLI, see
+[raxol-agent](https://github.com/DROOdotFOO/raxol-agent).
+
 ## Start here
 
 - [Quickstart](getting-started/QUICKSTART.md): build a terminal app
