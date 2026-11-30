@@ -23,6 +23,9 @@ defmodule Raxol.MCP.Protocol do
   @invalid_params -32_602
   @internal_error -32_603
 
+  # Plug's own default for `Plug.Parsers` and `Plug.Conn.read_body/2`.
+  @max_message_bytes 8_000_000
+
   @type request :: %{
           jsonrpc: String.t(),
           id: pos_integer(),
@@ -69,6 +72,15 @@ defmodule Raxol.MCP.Protocol do
   @doc "JSON-RPC internal error code (-32603)."
   @spec internal_error() :: integer()
   def internal_error, do: @internal_error
+
+  @doc """
+  The largest message, in bytes, a server transport reads by default: an HTTP
+  request body (`Raxol.MCP.Transport.SSE`, `:max_body_bytes`) or a stdin line
+  (`Raxol.MCP.Transport.Stdio`, `:max_line_bytes`). Both default to this, so
+  the two transports refuse the same size.
+  """
+  @spec max_message_bytes() :: pos_integer()
+  def max_message_bytes, do: @max_message_bytes
 
   @doc """
   The protocol version this package's SERVER advertises.

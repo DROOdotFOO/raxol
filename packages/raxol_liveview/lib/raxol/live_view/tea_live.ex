@@ -30,9 +30,9 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
     `:authenticated_user_key` opts into forwarding one identity from the
     server-authenticated Phoenix session as `context.options[:authenticated_user]`.
-    It must name a nonempty string identity; absent or malformed values grant
-    no identity. Never populate that session key from URL params or an
-    unauthenticated browser value. No other session data is forwarded.
+    The configured session key must contain a nonempty UTF-8 string of at
+    most 128 bytes, without CR, LF, or NUL. Only a trusted authentication
+    flow should write the key. TEALive forwards only the validated identity.
     """
 
     use Phoenix.LiveView
@@ -102,13 +102,12 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     end
 
     defp start_lifecycle(app_module, session, opts, topic) do
-      Lifecycle.start_link(app_module,
-        environment: :liveview,
-        liveview_topic: topic,
-        width: 80,
-        height: 24,
-        authenticated_user: authenticated_user(session, opts)
-      )
+      lifecycle_opts = [environment: :liveview, liveview_topic: topic, width: 80, height: 24]
+
+      case authenticated_user(session, opts) do
+        nil -> Lifecycle.start_link(app_module, lifecycle_opts)
+        user -> Lifecycle.start_link(app_module, [{:authenticated_user, user} | lifecycle_opts])
+      end
     end
 
     defp authenticated_user(session, opts) do

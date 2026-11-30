@@ -9,12 +9,12 @@ Render any TEA app in a browser via Phoenix LiveView, with real-time updates ove
 ```elixir
 # mix.exs
 def deps do
-  [{:raxol_liveview, "~> 2.8"}]
+  [{:raxol_liveview, "~> 2.9"}]
 end
 ```
 
 Web hosts must use Plug 1.20.4 or newer on the 1.20 branch and a patched
-LiveView branch: 1.0.20+, 1.1.34+, or 1.2.14+ (within each minor).
+LiveView branch: 1.0.20+, 1.1.34+, or 1.2.15+ (within each minor).
 LiveView 0.20 is no longer supported because no fix is published for its
 `live_session` hook bypass
 ([EEF-CVE-2026-126334](https://cna.erlef.org/cves/CVE-2026-126334.html)).

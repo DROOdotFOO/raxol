@@ -19,6 +19,19 @@ defmodule Raxol.Core.Runtime.ProcessComponentTest do
       raise "intentional crash"
     end
 
+    # Links to a process that exits normally, the way a `Task.async` started
+    # in this process does, and returns once it has exited. The link's exit
+    # signal and the `:DOWN` come from the same process, so its `:EXIT` is
+    # already in this process's mailbox when this returns.
+    def update(:link_and_finish, state) do
+      linked = spawn_link(fn -> :ok end)
+      ref = Process.monitor(linked)
+
+      receive do
+        {:DOWN, ^ref, :process, ^linked, :normal} -> state
+      end
+    end
+
     def render(state, _context) do
       %{type: :text, content: "Count: #{state.count}", style: %{}}
     end
@@ -468,6 +481,22 @@ defmodule Raxol.Core.Runtime.ProcessComponentTest do
 
       # The component was live, so its teardown hook still ran.
       assert_received {:unmounted, ^pid, %{tag: :linked}}
+    end
+
+    test "a linked process that exits normally does not stop the component" do
+      {:ok, pid} =
+        ProcessComponent.start_link(
+          module: TestWidget,
+          props: %{initial: 1},
+          parent_pid: self()
+        )
+
+      :ok = ProcessComponent.send_update(pid, :link_and_finish)
+
+      # Answered after the component has handled the linked process's :EXIT.
+      assert %{content: "Count: 1"} = ProcessComponent.get_render_tree(pid, %{})
+
+      GenServer.stop(pid)
     end
   end
 

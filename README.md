@@ -11,6 +11,11 @@
 
 Write one app. Render it to a terminal, a browser, an SSH session, or an agent.
 
+> **Looking for a ready-to-run agent?** Start with
+> [raxol-agent](https://github.com/DROOdotFOO/raxol-agent), the extracted agent
+> stack built on Raxol. It includes the agent runtime, payments, broker, and
+> CLI; this repository is the underlying multi-surface application framework.
+
 Your application is a single [TEA](https://guide.elm-lang.org/architecture/) module (`init`, `update`, `view`) running as an [OTP](https://en.wikipedia.org/wiki/Open_Telecom_Platform) GenServer. Raxol renders that module to four surfaces from one codebase:
 
 ```
@@ -57,7 +62,7 @@ The agent packages live in [raxol-agent](https://github.com/DROOdotFOO/raxol-age
 ```elixir
 # mix.exs
 def deps do
-  [{:raxol, "~> 2.8"}]
+  [{:raxol, "~> 2.9"}]
 end
 ```
 

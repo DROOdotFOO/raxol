@@ -1,7 +1,7 @@
 defmodule RaxolLiveView.MixProject do
   use Mix.Project
 
-  @version "2.8.0"
+  @version "2.9.0"
   @source_url "https://github.com/DROOdotFOO/raxol"
 
   def project do
@@ -36,7 +36,7 @@ defmodule RaxolLiveView.MixProject do
       #
       # The framework family shares one minor: a Hex consumer must not
       # resolve a raxol_core older than the code this was built against.
-      raxol_dep(:raxol_core, "~> 2.8", "../raxol_core"),
+      raxol_dep(:raxol_core, "~> 2.9", "../raxol_core"),
 
       # PubSub for LiveView <-> Lifecycle communication
       {:phoenix_pubsub, "~> 2.1"},
@@ -45,7 +45,7 @@ defmodule RaxolLiveView.MixProject do
       {:jason, "~> 1.4"},
 
       # Phoenix LiveView integration (optional -- module guards with Code.ensure_loaded?)
-      {:phoenix_live_view, "~> 1.0.20 or ~> 1.1.34 or ~> 1.2.14", optional: true},
+      {:phoenix_live_view, "~> 1.0.20 or ~> 1.1.34 or ~> 1.2.15", optional: true},
       {:phoenix, "~> 1.6.18 or ~> 1.7.25 or ~> 1.8.17", optional: true},
       {:plug, "~> 1.20.4", optional: true},
       {:phoenix_html, "~> 4.0 or ~> 3.3", optional: true},

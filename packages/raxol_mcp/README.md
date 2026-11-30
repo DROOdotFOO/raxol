@@ -5,7 +5,7 @@ MCP (Model Context Protocol) server and client for Elixir. JSON-RPC 2.0 protocol
 ## Install
 
 ```elixir
-{:raxol_mcp, "~> 2.8"}
+{:raxol_mcp, "~> 2.9"}
 ```
 
 HTTP/SSE hosts require Plug 1.20.4 or newer within the 1.20 branch for

@@ -103,6 +103,19 @@ defmodule Raxol.MCP.Server do
   name (`agent.reset`), or one whose tool map carries a `:derived` key, is
   still checked. The `tools/call` refusal covers both.
 
+  ## Error results
+
+  A tool callback's `{:error, reason}` is answered as a tool result with
+  `isError: true`. A struct reason's text is `Raxol.MCP.ErrorText.text/1`:
+  `"Error: " <> inspect(reason)` by default, or the exact text a struct's own
+  implementation supplies, with no prefix, so a tool can answer pure JSON. The
+  registry's `:fault?` classifier sees the same struct. Only structs are
+  asked: every other reason, including those the server and registry answer
+  themselves, renders as `"Error: " <> inspect(reason)`. An implementation
+  that raises, exits, throws, or returns anything but a UTF-8 binary is logged
+  and answered `Error: {:error_text_failed, Module}`; no field of the struct
+  reaches the client.
+
   ## Unknown tools
 
   A `tools/call` naming no registered tool answers JSON-RPC `-32601`, unless
@@ -165,6 +178,7 @@ defmodule Raxol.MCP.Server do
 
   alias Raxol.MCP.Authorizer
   alias Raxol.MCP.Deployment
+  alias Raxol.MCP.ErrorText
   alias Raxol.MCP.Protocol
   alias Raxol.MCP.Registry
   alias Raxol.MCP.ResourceRouter
@@ -1667,10 +1681,40 @@ defmodule Raxol.MCP.Server do
         Protocol.response(id, %{content: content, isError: true})
 
       {:error, reason} ->
-        content = [%{type: "text", text: "Error: #{inspect(reason)}"}]
+        content = [%{type: "text", text: error_text(reason)}]
         Protocol.response(id, %{content: content, isError: true})
     end
   end
+
+  # Only a struct is asked, so the reasons this server and the registry answer
+  # themselves -- `{:callback_raised, module}` among them -- keep their fixed
+  # text whatever implements the protocol (see `Raxol.MCP.ErrorText`). The
+  # `Any` default cannot fail these checks, so a failure is always a struct's
+  # own implementation, and it is answered with its module only: the fields
+  # `text/1` leaves out are the ones it may have failed on.
+  defp error_text(reason) when is_struct(reason) do
+    case ErrorText.text(reason) do
+      text when is_binary(text) ->
+        if String.valid?(text),
+          do: text,
+          else: failed_error_text(reason, "returned a binary that is not UTF-8")
+
+      other ->
+        failed_error_text(reason, "returned a non-binary: #{inspect(other)}")
+    end
+  catch
+    kind, value ->
+      failed_error_text(reason, Exception.format(kind, value, __STACKTRACE__))
+  end
+
+  defp error_text(reason), do: default_error_text(reason)
+
+  defp failed_error_text(%module{}, why) do
+    Logger.error("[MCP.Server] ErrorText for #{inspect(module)} #{why}")
+    default_error_text({:error_text_failed, module})
+  end
+
+  defp default_error_text(reason), do: "Error: " <> inspect(reason)
 
   defp session_not_running_text(session) do
     if Raxol.MCP.TreeWalker.id?(session),

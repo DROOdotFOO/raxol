@@ -26,12 +26,19 @@ defmodule Raxol.Core.Metrics.MetricsCollector do
 
   - `raxol_metrics` - Main metrics storage (ordered_set for time-ordered queries)
   - `raxol_metrics_meta` - Metadata and aggregates
+
+  Both are owned by one unlinked process per node, started the first time
+  any process records or reads, and kept for the life of the node. An ETS
+  table is deleted when its owner exits, so neither the caller that happens
+  to touch them first nor this GenServer owns them: a metric outlives the
+  process that recorded it and a restart of the collector.
   """
 
   use GenServer
 
   @metrics_table :raxol_metrics
   @meta_table :raxol_metrics_meta
+  @table_owner :raxol_metrics_table_owner
   @history_limit Raxol.Core.Defaults.history_limit()
   @system_metrics_interval_ms 10_000
 
@@ -352,8 +359,7 @@ defmodule Raxol.Core.Metrics.MetricsCollector do
 
   @impl GenServer
   def init(opts) do
-    # Create ETS tables if they don't exist
-    create_tables()
+    ensure_tables_exist()
 
     # Start periodic system metrics collection if enabled
     auto_collect = Keyword.get(opts, :auto_collect_system_metrics, true)
@@ -389,7 +395,8 @@ defmodule Raxol.Core.Metrics.MetricsCollector do
 
   @impl GenServer
   def terminate(_reason, _state) do
-    # Tables persist across GenServer restarts due to :named_table
+    # The tables belong to the table owner, not to this process (see the
+    # moduledoc), so they outlive a stop or a restart.
     :ok
   end
 
@@ -425,10 +432,46 @@ defmodule Raxol.Core.Metrics.MetricsCollector do
     :ok
   end
 
+  # The meta table is created last, so once it exists both do.
   defp ensure_tables_exist do
-    if :ets.whereis(@metrics_table) == :undefined do
-      create_tables()
+    if :ets.whereis(@meta_table) == :undefined, do: await_table_owner()
+    :ok
+  end
+
+  # The owner answers only after it has created both tables. Two callers may
+  # race to start one; the loser's owner exits on the name, and the caller
+  # retries against the winner.
+  defp await_table_owner do
+    owner = Process.whereis(@table_owner) || spawn(&own_tables/0)
+    ref = Process.monitor(owner)
+    send(owner, {:await_tables, self(), ref})
+
+    receive do
+      {^ref, :ready} ->
+        Process.demonitor(ref, [:flush])
+        :ok
+
+      {:DOWN, ^ref, :process, ^owner, _reason} ->
+        await_table_owner()
     end
+  end
+
+  defp own_tables do
+    Process.register(self(), @table_owner)
+    create_tables()
+    serve_table_owner()
+  rescue
+    # Another owner registered first.
+    ArgumentError -> :ok
+  end
+
+  defp serve_table_owner do
+    receive do
+      {:await_tables, from, ref} -> send(from, {ref, :ready})
+      _other -> :ok
+    end
+
+    serve_table_owner()
   end
 
   defp update_meta_counter(type, name) do

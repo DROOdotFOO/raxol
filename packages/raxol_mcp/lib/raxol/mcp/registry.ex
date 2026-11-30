@@ -64,7 +64,9 @@ defmodule Raxol.MCP.Registry do
 
   A callback that raises or exits answers `{:error, {:callback_raised,
   module}}` or `{:error, {:callback_exited, atom}}`. The exception message is
-  logged, never returned, because the return value reaches a model.
+  logged, never returned, because the return value reaches a model. These are
+  tuples, so `Raxol.MCP.ErrorText` is never asked for their text, even when the
+  raised exception implements it.
 
   ## Owners
 

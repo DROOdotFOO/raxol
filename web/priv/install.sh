@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh -- install the `raxol` CLI from an immutable GitHub Release.
+# install.sh -- install the `raxol` CLI from a versioned GitHub Release.
 #
 #   curl -fsSL https://raxol.io/install | bash
 #   curl -fsSL https://raxol.io/install | bash -s -- --version VERSION
@@ -8,7 +8,10 @@
 # The binary is self-contained (Burrito wraps its own ERTS), so this installs
 # one file and needs no Erlang, Elixir, or Node. npm remains an option.
 #
-# Every download is verified against the release manifest's SHA-256 digest.
+# Releases published after the repository's immutable releases setting went on
+# are immutable; `gh release view <tag> --json isImmutable` says which, and
+# 0.3.0 and 0.4.0 are not. Every download is verified against the release
+# manifest's SHA-256 digest.
 # `--verify-provenance` additionally requires GitHub CLI and proves the binary
 # was produced by the tagged Raxol release workflow. Verification fails closed.
 #

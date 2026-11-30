@@ -1,7 +1,7 @@
 defmodule Raxol.MixProject do
   use Mix.Project
 
-  @version "2.8.0"
+  @version "2.9.2"
   @source_url "https://github.com/DROOdotFOO/raxol"
 
   def project do
@@ -212,12 +212,12 @@ defmodule Raxol.MixProject do
       # its members names it: Raxol.Release.PackageCheck accepts only
       # "~> major.minor" of the sibling's version, so a Hex consumer cannot
       # resolve a sibling older than the code it was built against.
-      raxol_dep(:raxol_core, "~> 2.8", "packages/raxol_core"),
-      raxol_dep(:raxol_terminal, "~> 2.8", "packages/raxol_terminal"),
-      raxol_dep(:raxol_sensor, "~> 2.8", "packages/raxol_sensor"),
-      raxol_dep(:raxol_mcp, "~> 2.8", "packages/raxol_mcp"),
-      raxol_dep(:raxol_liveview, "~> 2.8", "packages/raxol_liveview"),
-      raxol_dep(:raxol_plugin, "~> 2.8", "packages/raxol_plugin")
+      raxol_dep(:raxol_core, "~> 2.9", "packages/raxol_core"),
+      raxol_dep(:raxol_terminal, "~> 2.9", "packages/raxol_terminal"),
+      raxol_dep(:raxol_sensor, "~> 2.9", "packages/raxol_sensor"),
+      raxol_dep(:raxol_mcp, "~> 2.9", "packages/raxol_mcp"),
+      raxol_dep(:raxol_liveview, "~> 2.9", "packages/raxol_liveview"),
+      raxol_dep(:raxol_plugin, "~> 2.9", "packages/raxol_plugin")
     ]
   end
 
@@ -272,10 +272,13 @@ defmodule Raxol.MixProject do
 
   defp phoenix_deps do
     [
+      # Floors: the first releases past GHSA-pvfx-rx4x-phrr, GHSA-5vmc-qgf8-rw36
+      # (phoenix 1.8.17) and GHSA-v4p7-3pm2-wq6c (phoenix_live_view 1.2.14; 1.2.15
+      # restores its TypeScript declarations). Lockfiles do not reach Hex users.
       {:phoenix, "~> 1.8.17"},
       {:phoenix_pubsub, "~> 2.1"},
       {:phoenix_ecto, "~> 4.4", optional: true},
-      {:phoenix_live_view, "~> 1.2.14"},
+      {:phoenix_live_view, "~> 1.2.15"},
       {:phoenix_html, "~> 4.3"},
       {:plug, "~> 1.20.4"},
       {:plug_cowboy, "~> 2.7"},
@@ -291,7 +294,7 @@ defmodule Raxol.MixProject do
   defp database_deps do
     [
       {:ecto_sql, "~> 3.12", optional: true},
-      {:postgrex, "~> 0.22.0", optional: true, runtime: false}
+      {:postgrex, "~> 0.23.0", optional: true, runtime: false}
     ]
   end
 

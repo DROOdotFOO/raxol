@@ -4,13 +4,17 @@ defmodule Raxol.Core.CircuitBreakerTest do
 
   alias Raxol.Core.CircuitBreaker
 
+  # An open breaker moves to half-open when its `open_timeout` timer fires, and
+  # under load that timer can fire hundreds of milliseconds late. So the
+  # default stays open far longer than any test runs, and a test about the
+  # move to half-open passes a short `open_timeout` and waits for the
+  # transition itself (`await_half_open/0`), not for the clock.
   defp start_breaker(opts \\ []) do
     defaults = [
       name: :"breaker_#{:erlang.unique_integer([:positive])}",
       failure_threshold: 3,
       success_threshold: 2,
-      open_timeout: 100,
-      half_open_open_timeout: 50,
+      open_timeout: 60_000,
       on_state_change: fn _, _ -> :ok end
     ]
 
@@ -18,6 +22,18 @@ defmodule Raxol.Core.CircuitBreakerTest do
     {:ok, pid} = CircuitBreaker.start_link(merged)
     name = Keyword.fetch!(merged, :name)
     {pid, name}
+  end
+
+  defp notify_test_process do
+    test_pid = self()
+    fn from, to -> send(test_pid, {:state_change, from, to}) end
+  end
+
+  # `on_state_change` runs inside the transition, so once this message is in,
+  # the breaker answers `state/1` with `:half_open`. The bound only decides how
+  # long a breaker that never moves takes to fail the test.
+  defp await_half_open do
+    assert_receive {:state_change, :open, :half_open}, 5_000
   end
 
   describe "closed state" do
@@ -88,22 +104,34 @@ defmodule Raxol.Core.CircuitBreakerTest do
     end
 
     test "transitions to half-open after timeout" do
-      {_pid, name} = start_breaker(failure_threshold: 1, timeout: 50)
+      {_pid, name} =
+        start_breaker(
+          failure_threshold: 1,
+          open_timeout: 50,
+          on_state_change: notify_test_process()
+        )
 
       CircuitBreaker.call(name, fn -> raise "boom" end)
-      assert CircuitBreaker.state(name) == :open
+      assert_received {:state_change, :closed, :open}
+      refute_received {:state_change, :open, :half_open}
 
-      # Wait for timeout to trigger half-open transition
-      Process.sleep(200)
+      await_half_open()
       assert CircuitBreaker.state(name) == :half_open
     end
   end
 
   describe "half-open state" do
     setup do
-      {_pid, name} = start_breaker(failure_threshold: 1, open_timeout: 50, success_threshold: 2)
+      {_pid, name} =
+        start_breaker(
+          failure_threshold: 1,
+          open_timeout: 50,
+          success_threshold: 2,
+          on_state_change: notify_test_process()
+        )
+
       CircuitBreaker.call(name, fn -> raise "boom" end)
-      Process.sleep(200)
+      await_half_open()
       assert CircuitBreaker.state(name) == :half_open
       %{name: name}
     end
@@ -125,7 +153,11 @@ defmodule Raxol.Core.CircuitBreakerTest do
     test "returns result on success" do
       {_pid, name} = start_breaker()
 
-      result = CircuitBreaker.call_with_fallback(name, fn -> 42 end, fn -> :fallback end)
+      result =
+        CircuitBreaker.call_with_fallback(name, fn -> 42 end, fn ->
+          :fallback
+        end)
+
       assert result == 42
     end
 
@@ -133,7 +165,11 @@ defmodule Raxol.Core.CircuitBreakerTest do
       {_pid, name} = start_breaker(failure_threshold: 1)
       CircuitBreaker.call(name, fn -> raise "boom" end)
 
-      result = CircuitBreaker.call_with_fallback(name, fn -> 42 end, fn -> :fallback end)
+      result =
+        CircuitBreaker.call_with_fallback(name, fn -> 42 end, fn ->
+          :fallback
+        end)
+
       assert result == :fallback
     end
 
@@ -153,7 +189,7 @@ defmodule Raxol.Core.CircuitBreakerTest do
 
   describe "reset/1" do
     test "manually resets to closed state" do
-      {_pid, name} = start_breaker(failure_threshold: 1)
+      {_pid, name} = start_breaker(failure_threshold: 1, open_timeout: 100)
       CircuitBreaker.call(name, fn -> raise "boom" end)
       assert CircuitBreaker.state(name) == :open
 
@@ -223,7 +259,9 @@ defmodule Raxol.Core.CircuitBreakerTest do
       {_pid, name} =
         start_breaker(
           failure_threshold: 1,
-          on_state_change: fn from, to -> send(test_pid, {:state_change, from, to}) end
+          on_state_change: fn from, to ->
+            send(test_pid, {:state_change, from, to})
+          end
         )
 
       CircuitBreaker.call(name, fn -> raise "boom" end)

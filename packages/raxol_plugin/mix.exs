@@ -1,7 +1,7 @@
 defmodule RaxolPlugin.MixProject do
   use Mix.Project
 
-  @version "2.8.0"
+  @version "2.9.0"
   @source_url "https://github.com/DROOdotFOO/raxol"
 
   def project do
@@ -33,7 +33,7 @@ defmodule RaxolPlugin.MixProject do
   defp deps do
     [
       # Core dependency - plugin behaviours and runtime
-      raxol_dep(:raxol_core, "~> 2.8", "../raxol_core"),
+      raxol_dep(:raxol_core, "~> 2.9", "../raxol_core"),
 
       # Dev/test only
       {:mox, "~> 1.2", only: :test},

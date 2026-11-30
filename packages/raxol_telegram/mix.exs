@@ -1,7 +1,7 @@
 defmodule RaxolTelegram.MixProject do
   use Mix.Project
 
-  @version "0.3.0"
+  @version "0.3.1"
   @source_url "https://github.com/DROOdotFOO/raxol"
 
   def project do
@@ -11,6 +11,12 @@ defmodule RaxolTelegram.MixProject do
       elixir: "~> 1.17 or ~> 1.18 or ~> 1.19 or ~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
+      # telegex declares plug for its own dev and test only, yet compiles its
+      # Hook.Server whenever `Plug` is loaded. In a clean deps build an earlier
+      # dep has loaded `Plug`, while pruned code paths keep the rest of plug
+      # (`Plug.Parsers.JSON`) out of telegex's reach, so it fails to compile.
+      # Unpruned, plug's modules are found. Affects builds of this project only.
+      prune_code_paths: false,
       dialyzer: [
         ignore_warnings: ".dialyzer_ignore.exs"
       ],
@@ -36,7 +42,7 @@ defmodule RaxolTelegram.MixProject do
   defp deps do
     [
       # Core dependency (Events, Behaviours)
-      raxol_dep(:raxol_core, "~> 2.8", "../raxol_core"),
+      raxol_dep(:raxol_core, "~> 2.9", "../raxol_core"),
       {:telemetry, "~> 1.3"},
 
       # Main raxol (Lifecycle runtime -- required for Session to start TEA apps)
@@ -44,7 +50,7 @@ defmodule RaxolTelegram.MixProject do
       # Consumer apps must include :raxol in their deps for sessions to work.
       # Path locally (matching raxol_gateway's spec, which points Handler.Lifecycle
       # at the repo root); hex under HEX_BUILD.
-      raxol_dep(:raxol, "~> 2.8", "../..", optional: true),
+      raxol_dep(:raxol, "~> 2.9", "../..", optional: true),
 
       # Telegram Bot API (optional -- only needed at runtime with a bot token)
       {:telegex, "~> 1.8", optional: true, runtime: false},

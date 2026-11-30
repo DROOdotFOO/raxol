@@ -3,8 +3,12 @@
 Release process for the public Hex train. Publishing is close to
 irreversible: a new Hex version has a one-hour update window.
 
-2.8.0 is published: the Hex train, `raxol_gateway` 0.2.0, and the `v2.8.0`
-GitHub Release.
+2.9.1 is published: `raxol` and `raxol_core` 2.9.1 on top of the 2.9.0
+train (the other framework packages at 2.9.0, `raxol_speech`, `raxol_watch`
+and `raxol_telegram` 0.3.1, `raxol_gateway` 0.2.1), and the `v2.9.0` and
+`v2.9.1` GitHub Releases. This line and the table below record what is on
+Hex, and are updated after a publish (see "After publishing"), not when a
+release is prepared.
 
 ## One-time prerequisites
 
@@ -27,18 +31,18 @@ GitHub Release.
 
 | Package | Registry | Current version |
 | --- | --- | --- |
-| `raxol` | Hex | 2.8.0 |
-| `raxol_core` | Hex | 2.8.0 |
-| `raxol_sensor` | Hex | 2.8.0 |
-| `raxol_journal` | Hex | 2.8.0 |
-| `raxol_terminal` | Hex | 2.8.0 |
-| `raxol_mcp` | Hex | 2.8.0 |
-| `raxol_liveview` | Hex | 2.8.0 |
-| `raxol_plugin` | Hex | 2.8.0 |
-| `raxol_speech` | Hex | 0.3.0 |
-| `raxol_watch` | Hex | 0.3.0 |
-| `raxol_telegram` | Hex | 0.3.0 |
-| `raxol_gateway` | Hex | 0.2.0 |
+| `raxol` | Hex | 2.9.1 |
+| `raxol_core` | Hex | 2.9.1 |
+| `raxol_sensor` | Hex | 2.9.0 |
+| `raxol_journal` | Hex | 2.9.0 |
+| `raxol_terminal` | Hex | 2.9.0 |
+| `raxol_mcp` | Hex | 2.9.0 |
+| `raxol_liveview` | Hex | 2.9.0 |
+| `raxol_plugin` | Hex | 2.9.0 |
+| `raxol_speech` | Hex | 0.3.1 |
+| `raxol_watch` | Hex | 0.3.1 |
+| `raxol_telegram` | Hex | 0.3.1 |
+| `raxol_gateway` | Hex | 0.2.1 |
 
 The agent packages, `@raxol/cli` included, release from
 [raxol-agent](https://github.com/DROOdotFOO/raxol-agent);
@@ -77,7 +81,11 @@ reactivating it. Never move a published version tag as routine recovery.
      remove it from `@awaiting_first_publish`, so the `llms.txt` generated
      from the tag lists it.
 3. Date each released package's changelog entry.
-4. Run the release gates from a clean tree:
+4. Make sure the scheduled Hex Advisories job (`security.yml`) is green on
+   `master`, or that the pull request moving the locks past its advisories
+   merges first: the release workflow does not run `mix hex.audit`, so a tag
+   would otherwise ship from a commit whose locks the job flags.
+5. Run the release gates from a clean tree:
 
    ```bash
    mix compile --warnings-as-errors
@@ -95,7 +103,7 @@ reactivating it. Never move a published version tag as routine recovery.
    the generated package metadata with the source project configuration.
    `Raxol.Release.PackageCheck` holds the train order; a new package under
    `packages/` fails the catalog check until it is classified there.
-5. Validate the merge commit before tagging, from a clean checkout of
+6. Validate the merge commit before tagging, from a clean checkout of
    `master`:
 
    ```bash
@@ -108,9 +116,43 @@ reactivating it. Never move a published version tag as routine recovery.
    (cd packages/raxol_core && HEX_BUILD=1 mix hex.publish --dry-run --yes)   # sends nothing
    ```
 
-6. Tag that commit. Create the root tag first, then the package-scoped
+7. Tag that commit. Create the root tag first, then the package-scoped
    documentation tags of the changed independent-version packages on the same
-   commit, check, and push the four tags by name (never `--tags`):
+   commit, check, and push the package tags by name (never `--tags`). The
+   train skips a version already on Hex, so edits to an independent-version
+   package's `mix.exs` since its last tag reach Hex only when its version is
+   bumped. 2.9.1 changes only `raxol_core` and `raxol`, so it needs the root
+   tag alone, and no package tags. Push the `v2.9.1` tag (see "Publish the
+   public Hex train" below) only once no other release run is publishing
+   (`gh run list --workflow release.yml`): runs are grouped by tag, so a
+   second train would publish the same not-yet-live versions from its own
+   tree and race the first:
+
+   ```bash
+   git tag -a v2.9.1 -m "Raxol 2.9.1" HEAD
+   git rev-parse 'v2.9.1^{commit}' origin/master   # two identical lines
+   ```
+
+   For reference (already done; do not rerun), 2.9.0 patch-bumped
+   `raxol_speech`, `raxol_watch`, `raxol_telegram` and `raxol_gateway` for
+   their `~> 2.9` requirements:
+
+   ```bash
+   git tag -a v2.9.0 -m "Raxol 2.9.0" HEAD
+   git tag -a raxol_speech-v0.3.1 -m "raxol_speech 0.3.1" 'v2.9.0^{commit}'
+   git tag -a raxol_watch-v0.3.1 -m "raxol_watch 0.3.1" 'v2.9.0^{commit}'
+   git tag -a raxol_telegram-v0.3.1 -m "raxol_telegram 0.3.1" 'v2.9.0^{commit}'
+   git tag -a raxol_gateway-v0.2.1 -m "raxol_gateway 0.2.1" 'v2.9.0^{commit}'
+   git rev-parse 'v2.9.0^{commit}' origin/master   # two identical lines
+   git push origin raxol_speech-v0.3.1 raxol_watch-v0.3.1 raxol_telegram-v0.3.1 raxol_gateway-v0.2.1
+   ```
+
+   When a release does have package tags, push the root tag last: it starts
+   the release workflow, whose HexDocs `source_ref` links need the package
+   tags to exist.
+
+   2.8.0 also bumped `raxol_speech`, `raxol_watch` and `raxol_telegram`, and
+   tagged each on the root tag's commit before pushing them:
 
    ```bash
    git tag -a v2.8.0 -m "Raxol 2.8.0" HEAD
@@ -134,22 +176,26 @@ the checker can compare development and publish configurations.
 Push the root tag:
 
 ```bash
-git push origin v2.8.0
+git push origin v2.9.1
 ```
 
 `.github/workflows/release.yml` then:
 
-1. calls the reusable `release-hex.yml` preflight on `refs/tags/v2.8.0`;
+1. calls the reusable `release-hex.yml` preflight on `refs/tags/v2.9.1`;
 2. checks that the tag is on `master` and matches the root Mix project version,
    and records its commit for the later jobs;
 3. runs `mix raxol.release.check`;
 4. waits for approval: open the run under Actions, "Review deployments",
    tick `release`, approve;
 5. publishes `Raxol.Release.PackageCheck.public_packages/0` in dependency
-   order, skipping versions already on Hex. For a package new to Hex,
-   hex.pm holds the release for approval: the log prints
-   "Package staged for approval at <url>". Open it and approve with your
-   second factor; the job waits (`--wait`) and continues;
+   order, skipping versions already on Hex. hex.pm can hold a release for
+   approval, a package new to Hex or not (`raxol_journal` 2.9.0 was held,
+   with 2.8.0 already published): the log prints "Package staged for approval
+   at <url>", but GitHub shows a running job's log only after it ends, so
+   keep `https://hex.pm/dashboard/staged-releases` open while the train
+   publishes. Approve with your second factor; the job waits (`--wait`) and
+   continues. Unapproved, it waits out the step's 180-minute timeout and
+   fails;
 6. verifies every package through the public Hex API, waits for newly published
    HexDocs, and compiles a clean consumer against the released root package;
 7. creates the GitHub Release only after consumer verification succeeds; and
@@ -160,7 +206,7 @@ Validate or resume an existing tag manually (after it is pushed):
 
 ```bash
 gh workflow run release-hex.yml \
-  -f release_ref=v2.8.0 \
+  -f release_ref=v2.9.1 \
   -f publish=false
 
 # Set publish=true only to resume a failed train. Approval is still required.
@@ -168,7 +214,7 @@ gh workflow run release-hex.yml \
 
 "Re-run failed jobs" on the tag's own run resumes the train and keeps the
 `llms.txt` pull request and the GitHub Release. A dispatched resume runs neither:
-afterwards run `gh workflow run llms-sync.yml -f release_ref=v2.8.0` and create
+afterwards run `gh workflow run llms-sync.yml -f release_ref=v2.9.1` and create
 the Release by hand.
 
 ## Registry verification
@@ -176,7 +222,17 @@ the Release by hand.
 After approval and completion:
 
 ```bash
-mix hex.info raxol 2.8.0
+mix hex.info raxol 2.9.1
+mix hex.info raxol_core 2.9.1   # 2.9.1 carries its fix in raxol_core
+```
+
+2.9.1 is a security fix that `mix deps.update raxol` does not pull: the
+family requirement stays `raxol_core ~> 2.9`, so a locked 2.9.0 is kept.
+Once 2.9.1 is live, retire 2.9.0 so every resolver still on it is warned
+(owner, with the Hex key):
+
+```bash
+mix hex.retire raxol_core 2.9.0 security --message "Child processes inherit more credentials; update to 2.9.1"
 ```
 
 ## Package-specific manual gates

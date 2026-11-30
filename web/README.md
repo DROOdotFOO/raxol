@@ -8,7 +8,7 @@ framework change shows up here on the next compile, and `raxol_agent` and
 `raxol_payments` from Hex. Deployment lives in
 [../docs/deployment/FLY_IO.md](../docs/deployment/FLY_IO.md).
 
-The web dependency floors are Phoenix 1.8.17, Plug 1.20.4, LiveView 1.2.14
+The web dependency floors are Phoenix 1.8.17, Plug 1.20.4, LiveView 1.2.15
 and idna 8. Swoosh 1.30 supports idna 8 within its declared constraints.
 The November 21 Phoenix patch additionally closes the binary-broadcast and
 Presence tracker denial-of-service advisories
