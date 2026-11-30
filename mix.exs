@@ -293,7 +293,7 @@ defmodule Raxol.MixProject do
   defp database_deps do
     [
       {:ecto_sql, "~> 3.12", optional: true},
-      {:postgrex, "~> 0.22.0", optional: true, runtime: false}
+      {:postgrex, "~> 0.23.0", optional: true, runtime: false}
     ]
   end
 
