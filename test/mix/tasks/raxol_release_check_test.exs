@@ -4,6 +4,8 @@ defmodule Mix.Tasks.Raxol.Release.CheckTest do
 
   import ExUnit.CaptureIO
 
+  alias Raxol.Release.InventoryCheck
+
   setup do
     Mix.Task.reenable("raxol.release.check")
     :ok
@@ -19,11 +21,36 @@ defmodule Mix.Tasks.Raxol.Release.CheckTest do
         ])
       end)
 
+    assert output =~ "cryptography inventory check passed"
     assert output =~ "package release check: 1 package(s)"
     # Matched loosely on purpose: pinning the version here turns every
     # raxol_core release into an unrelated test failure.
     assert output =~ ~r/\[ok\] raxol_core \d+\.\d+\.\d+ metadata/
     assert output =~ "package release check passed"
+  end
+
+  test "rejects invalid changes to the release inventory" do
+    manifest = File.read!("docs/core/cryptography-inventory.md")
+    [ssh] = Regex.run(~r/^\| ssh \|.*$/m, manifest)
+
+    for {modified, expected} <- [
+          {"", "unsupported inventory heading or version"},
+          {String.replace(manifest, "inventory v1", "inventory v2"),
+           "unsupported inventory heading or version"},
+          {String.replace(manifest, ssh, ""), "missing entries: ssh"},
+          {manifest <> ssh <> "\n", "duplicate inventory entry: ssh"},
+          {String.replace(
+             manifest,
+             "Unknown. Negotiated algorithms",
+             "Deployed. Negotiated algorithms"
+           ), "ssh: invalid deployment evidence status"},
+          {String.replace(manifest, ~r"/blob/[0-9a-f]{40}/", "/blob/main/"),
+           "ssh: expected pinned source links with ordered line ranges"},
+          {String.replace(manifest, "#L608-L650", "#L650-L608"),
+           "ssh: expected pinned source links with ordered line ranges"}
+        ] do
+      assert InventoryCheck.validate(modified) == {:error, expected}
+    end
   end
 
   test "unknown packages fail before any build" do

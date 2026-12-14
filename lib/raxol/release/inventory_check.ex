@@ -1,0 +1,124 @@
+defmodule Raxol.Release.InventoryCheck do
+  @moduledoc false
+
+  @path "docs/core/cryptography-inventory.md"
+  @heading "# Cryptography, trust and retention inventory v1"
+  @header "| ID | Purpose | Public ID or format | Protection | Reader, verifier or custodian | Records and retention | Implementation | Deployment evidence | Sources |"
+  @separator "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+  @required ~w(ssh https stdio acp-attach runtime-crypto broker-credential lumo
+               wallet-signer payment-auth stealth stealth-spend deposit-attestation zksar pxe
+               release-signing journal-integrity mandate-store payment-checkpoints
+               receipts payment-ledger event-stream intent-read-token route-stash peer-mapping conversation agent-spend-journal)
+  @implementation [
+    "Available",
+    "Opt-in",
+    "Experimental",
+    "Externally managed",
+    "Production configuration",
+    "Production workflow"
+  ]
+  @source ~r"\A\[[^\[\]]+\]\(https://github\.com/DROOdotFOO/raxol(?:-agent)?/blob/[0-9a-f]{40}/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+#L([1-9][0-9]*)-L([1-9][0-9]*)\)\z"
+
+  def check do
+    case File.read(@path) do
+      {:ok, manifest} ->
+        validate(manifest)
+
+      {:error, reason} ->
+        {:error, "cannot read #{@path}: #{:file.format_error(reason)}"}
+    end
+  end
+
+  def validate(manifest) do
+    with [@heading | lines] <- String.split(manifest, "\n", trim: true),
+         {:ok, rows} <- table_rows(lines),
+         {:ok, ids} <- validate_rows(rows),
+         :ok <- required_entries(ids) do
+      :ok
+    else
+      {:error, _} = error -> error
+      _ -> {:error, "unsupported inventory heading or version"}
+    end
+  end
+
+  defp required_entries(ids) do
+    case @required -- ids do
+      [] -> :ok
+      missing -> {:error, "missing entries: #{Enum.join(missing, ", ")}"}
+    end
+  end
+
+  defp table_rows(lines) do
+    case Enum.filter(lines, &String.starts_with?(&1, "|")) do
+      [@header, @separator | rows] -> {:ok, rows}
+      _ -> {:error, "missing or invalid inventory table"}
+    end
+  end
+
+  defp validate_rows(rows) do
+    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, ids} ->
+      case validate_row(row) do
+        {:ok, id} ->
+          if id in ids do
+            {:halt, {:error, "duplicate inventory entry: #{id}"}}
+          else
+            {:cont, {:ok, [id | ids]}}
+          end
+
+        {:error, _} = error ->
+          {:halt, error}
+      end
+    end)
+  end
+
+  defp validate_row(row) do
+    case row |> String.split("|") |> Enum.map(&String.trim/1) do
+      [
+        "",
+        id,
+        purpose,
+        wire,
+        protection,
+        trust,
+        records,
+        implementation,
+        deployment,
+        sources,
+        ""
+      ] ->
+        cond do
+          not Regex.match?(~r/\A[a-z][a-z0-9-]*\z/, id) ->
+            {:error, "invalid inventory ID: #{id}"}
+
+          "" in [purpose, wire, protection, trust, records] ->
+            {:error, "#{id}: missing inventory field"}
+
+          implementation not in @implementation ->
+            {:error, "#{id}: invalid implementation status"}
+
+          not Regex.match?(
+            ~r/\A(?:Unknown|Unverified|Configured)\. .+\z/,
+            deployment
+          ) ->
+            {:error, "#{id}: invalid deployment evidence status"}
+
+          not Enum.all?(String.split(sources, ~r/, (?=\[)/), &pinned_source?/1) ->
+            {:error,
+             "#{id}: expected pinned source links with ordered line ranges"}
+
+          true ->
+            {:ok, id}
+        end
+
+      _ ->
+        {:error, "malformed inventory row"}
+    end
+  end
+
+  defp pinned_source?(link) do
+    case Regex.run(@source, link, capture: :all_but_first) do
+      [first, last] -> String.to_integer(first) <= String.to_integer(last)
+      nil -> false
+    end
+  end
+end
