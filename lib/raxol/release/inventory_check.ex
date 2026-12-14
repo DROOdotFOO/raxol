@@ -75,18 +75,17 @@ defmodule Raxol.Release.InventoryCheck do
 
   defp validate_rows(rows) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, ids} ->
-      case validate_row(row) do
-        {:ok, id} ->
-          if id in ids do
-            {:halt, {:error, "duplicate inventory entry: #{id}"}}
-          else
-            {:cont, {:ok, [id | ids]}}
-          end
-
-        {:error, _} = error ->
-          {:halt, error}
+      with {:ok, id} <- validate_row(row),
+           :ok <- unique_id(id, ids) do
+        {:cont, {:ok, [id | ids]}}
+      else
+        {:error, _} = error -> {:halt, error}
       end
     end)
+  end
+
+  defp unique_id(id, ids) do
+    if id in ids, do: {:error, "duplicate inventory entry: #{id}"}, else: :ok
   end
 
   # Version 1 uses only literal cell separators.
@@ -98,47 +97,49 @@ defmodule Raxol.Release.InventoryCheck do
     end
   end
 
-  defp validate_cells(cells) do
-    case cells do
-      [
-        "",
-        id,
-        purpose,
-        wire,
-        protection,
-        trust,
-        records,
-        implementation,
-        deployment,
-        sources,
-        ""
-      ] ->
-        cond do
-          not Regex.match?(~r/\A[a-z][a-z0-9-]*\z/, id) ->
-            {:error, "invalid inventory ID: #{id}"}
+  defp validate_cells([
+         "",
+         id,
+         purpose,
+         wire,
+         protection,
+         trust,
+         records,
+         implementation,
+         deployment,
+         sources,
+         ""
+       ]) do
+    cond do
+      not Regex.match?(~r/\A[a-z][a-z0-9-]*\z/, id) ->
+        {:error, "invalid inventory ID: #{id}"}
 
-          "" in [purpose, wire, protection, trust, records] ->
-            {:error, "#{id}: missing inventory field"}
+      "" in [purpose, wire, protection, trust, records] ->
+        {:error, "#{id}: missing inventory field"}
 
-          implementation not in @implementation ->
-            {:error, "#{id}: invalid implementation status"}
+      implementation not in @implementation ->
+        {:error, "#{id}: invalid implementation status"}
 
-          not Regex.match?(
-            ~r/\A(?:Unknown|Unverified|Configured)\. .+\z/,
-            deployment
-          ) ->
-            {:error, "#{id}: invalid deployment evidence status"}
+      true ->
+        validate_evidence(id, deployment, sources)
+    end
+  end
 
-          not Enum.all?(String.split(sources, ~r/, (?=\[)/), &pinned_source?/1) ->
-            {:error,
-             "#{id}: expected pinned source links with ordered line ranges"}
+  defp validate_cells(_), do: {:error, "malformed inventory row"}
 
-          true ->
-            {:ok, id}
-        end
+  defp validate_evidence(id, deployment, sources) do
+    cond do
+      not Regex.match?(
+        ~r/\A(?:Unknown|Unverified|Configured)\. .+\z/,
+        deployment
+      ) ->
+        {:error, "#{id}: invalid deployment evidence status"}
 
-      _ ->
-        {:error, "malformed inventory row"}
+      not Enum.all?(String.split(sources, ~r/, (?=\[)/), &pinned_source?/1) ->
+        {:error, "#{id}: expected pinned source links with ordered line ranges"}
+
+      true ->
+        {:ok, id}
     end
   end
 
