@@ -21,7 +21,7 @@ defmodule Mix.Tasks.Raxol.Release.Check do
 
   use Mix.Task
 
-  alias Raxol.Release.PackageCheck
+  alias Raxol.Release.{InventoryCheck, PackageCheck}
 
   @shortdoc "Validate the Hex package release train"
   @switches [
@@ -86,6 +86,14 @@ defmodule Mix.Tasks.Raxol.Release.Check do
   end
 
   defp run_check(opts) do
+    case InventoryCheck.check() do
+      :ok ->
+        Mix.shell().info("cryptography inventory check passed")
+
+      {:error, reason} ->
+        Mix.raise("cryptography inventory check failed: #{reason}")
+    end
+
     case PackageCheck.run(opts) do
       {:ok, report} ->
         print_report(report)
