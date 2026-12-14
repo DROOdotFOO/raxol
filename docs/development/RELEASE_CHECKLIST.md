@@ -101,6 +101,12 @@ reactivating it. Never move a published version tag as routine recovery.
    `mix raxol.release.check` validates the public train, proves every packaged
    file is tracked, runs each `HEX_BUILD=1 mix hex.build --unpack`, and compares
    the generated package metadata with the source project configuration.
+   From the repository root after normal dependency setup, use
+   `mix raxol.release.check --metadata-only` to validate the
+   [cryptography and retention inventory](../core/cryptography-inventory.md)
+   and package metadata without building archives. The full command runs the
+   same inventory gate before the Hex builds.
+
    `Raxol.Release.PackageCheck` holds the train order; a new package under
    `packages/` fails the catalog check until it is classified there.
 6. Validate the merge commit before tagging, from a clean checkout of

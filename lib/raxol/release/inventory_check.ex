@@ -8,7 +8,7 @@ defmodule Raxol.Release.InventoryCheck do
   @required ~w(ssh https stdio acp-attach runtime-crypto broker-credential lumo
                wallet-signer payment-auth stealth stealth-spend deposit-attestation zksar pxe
                release-signing journal-integrity mandate-store payment-checkpoints
-               receipts payment-ledger event-stream intent-read-token route-stash peer-mapping conversation agent-spend-journal)
+               receipts payment-ledger event-stream intent-read-token route-stash peer-mapping conversation thread-log session-history agent-spend-journal)
   @implementation [
     "Available",
     "Opt-in",
@@ -30,7 +30,8 @@ defmodule Raxol.Release.InventoryCheck do
   end
 
   def validate(manifest) do
-    with [@heading | lines] <- String.split(manifest, "\n", trim: true),
+    with [@heading | lines] <-
+           manifest |> String.trim_trailing() |> String.split(~r/\r?\n/),
          {:ok, rows} <- table_rows(lines),
          {:ok, ids} <- validate_rows(rows),
          :ok <- required_entries(ids) do
@@ -49,10 +50,27 @@ defmodule Raxol.Release.InventoryCheck do
   end
 
   defp table_rows(lines) do
-    case Enum.filter(lines, &String.starts_with?(&1, "|")) do
-      [@header, @separator | rows] -> {:ok, rows}
-      _ -> {:error, "missing or invalid inventory table"}
+    {preamble, table} = Enum.split_while(lines, &(&1 != @header))
+
+    # Version 1 has plain introductory paragraphs followed by one final,
+    # top-level table. Preserve blank lines so a split table cannot pass.
+    with true <- List.last(preamble) == "",
+         true <- Enum.all?(preamble, &plain_intro_line?/1),
+         [@header, @separator | rows] <- table,
+         true <- Enum.all?(rows, &String.starts_with?(&1, "|")) do
+      {:ok, rows}
+    else
+      _ ->
+        {:error,
+         "expected one contiguous inventory table after the introduction"}
     end
+  end
+
+  defp plain_intro_line?(""), do: true
+
+  defp plain_intro_line?(line) do
+    Regex.match?(~r/\A[A-Za-z]/, line) and
+      not String.contains?(line, ["|", "<"])
   end
 
   defp validate_rows(rows) do

@@ -37,12 +37,12 @@ defmodule Mix.Tasks.Raxol.Release.CheckTest do
           {"", "unsupported inventory heading or version"},
           {String.replace(manifest, "inventory v1", "inventory v2"),
            "unsupported inventory heading or version"},
-          {String.replace(manifest, ssh, ""), "missing entries: ssh"},
+          {String.replace(manifest, ssh <> "\n", ""), "missing entries: ssh"},
           {manifest <> ssh <> "\n", "duplicate inventory entry: ssh"},
           {String.replace(
              manifest,
-             "Unknown. Negotiated algorithms",
-             "Deployed. Negotiated algorithms"
+             "Configured. Pinned Fly configuration",
+             "Deployed. Pinned Fly configuration"
            ), "ssh: invalid deployment evidence status"},
           {String.replace(manifest, ~r"/blob/[0-9a-f]{40}/", "/blob/main/"),
            "ssh: expected pinned source links with ordered line ranges"},
@@ -50,6 +50,29 @@ defmodule Mix.Tasks.Raxol.Release.CheckTest do
            "ssh: expected pinned source links with ordered line ranges"}
         ] do
       assert InventoryCheck.validate(modified) == {:error, expected}
+    end
+  end
+
+  test "validates one rendered inventory table" do
+    manifest = File.read!("docs/core/cryptography-inventory.md")
+    [ssh] = Regex.run(~r/^\| ssh \|.*$/m, manifest)
+
+    assert :ok = InventoryCheck.validate(manifest)
+    assert :ok = InventoryCheck.validate(String.replace(manifest, "\n", "\r\n"))
+
+    for modified <- [
+          String.replace(manifest, ssh, "\nA paragraph.\n\n" <> ssh),
+          String.replace(manifest, ssh, "\n" <> ssh),
+          String.replace(manifest, ssh, "    " <> ssh),
+          String.replace(manifest, "| ID |", "    | ID |"),
+          String.replace(manifest, "| ID |", "```markdown\n| ID |") <> "```\n",
+          String.replace(manifest, "| ID |", ssh <> "\n\n| ID |"),
+          manifest <> "\n    " <> ssh <> "\n",
+          manifest <> "\n" <> ssh <> "\n"
+        ] do
+      assert {:error,
+              "expected one contiguous inventory table after the introduction"} =
+               InventoryCheck.validate(modified)
     end
   end
 
