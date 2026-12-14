@@ -76,6 +76,18 @@ defmodule Mix.Tasks.Raxol.Release.CheckTest do
     end
   end
 
+  test "rejects an escaped cell delimiter" do
+    manifest = File.read!("docs/core/cryptography-inventory.md")
+    delimiter = "unverified. | [Daemon startup]"
+    assert manifest =~ delimiter
+
+    escaped =
+      String.replace(manifest, delimiter, "unverified. \\| [Daemon startup]")
+
+    assert {:error, "escaped pipes are unsupported in inventory rows"} =
+             InventoryCheck.validate(escaped)
+  end
+
   test "unknown packages fail before any build" do
     capture_io(:stderr, fn ->
       assert_raise Mix.Error, ~r/package release check failed/, fn ->

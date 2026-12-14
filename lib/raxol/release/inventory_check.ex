@@ -89,8 +89,17 @@ defmodule Raxol.Release.InventoryCheck do
     end)
   end
 
+  # Version 1 uses only literal cell separators.
   defp validate_row(row) do
-    case row |> String.split("|") |> Enum.map(&String.trim/1) do
+    if String.contains?(row, "\\|") do
+      {:error, "escaped pipes are unsupported in inventory rows"}
+    else
+      validate_cells(row |> String.split("|") |> Enum.map(&String.trim/1))
+    end
+  end
+
+  defp validate_cells(cells) do
+    case cells do
       [
         "",
         id,
