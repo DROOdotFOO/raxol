@@ -657,13 +657,16 @@ jobs:
         working-directory: packages/${{ matrix.package }}
         run: mix test --exclude skip_on_ci
 
-      # Kept as a per-package backstop, and kept LAST. The `format` job checks
-      # every package now, so this is redundant on the happy path -- but this
-      # job is named "Package Tests", so a red X here has to mean the tests
-      # ran, not that a line was two columns too wide before compile started.
-      - name: Check formatting
+      # Format Check already runs the same command in every package and
+      # gates CI Status. Recheck only if the build or tests changed inputs,
+      # including generated files that Git normally ignores.
+      - name: Check formatting if package inputs changed
         working-directory: packages/${{ matrix.package }}
-        run: mix format --check-formatted
+        run: |
+          changes=$(git status --porcelain --ignored --untracked-files=all -- mix.exs .formatter.exs config lib test)
+          if [[ -n "$changes" ]]; then
+            mix format --check-formatted
+          fi
 
   # The local terminal input path is BEAM/OTP-coupled: keystrokes arrive by
   # tracing prim_tty's reader (a private protocol). Every unit test fabricates
